@@ -115,6 +115,8 @@ linked below.
 | `@dotgui/kit/lint` | `lintMarkup(...)` → idiom + content findings | [lint](src/lint/README.md) |
 | `@dotgui/kit/autofix` | `autofixMarkup(...)` → deterministic repair | [autofix](src/autofix/README.md) |
 | `@dotgui/kit/rasterize` | `rasterize`/`renderPreview` → image / `preview.webp`, via `@dotgui/render` | [rasterize](src/rasterize/README.md) |
+| `@dotgui/kit/edit` | layer ops (`insertAt`, `duplicateAt`, `moveTo`, `wrapAt`, `unwrapAt`, `removeAt`, `elementAt`/`pathOf`), tokens (`addToken`, `setTokenValue`, `renameToken`, `declareModes`), styles (`renameTextStyle`, `renamePaintStyle`), `createComponent` — on a DOM `Document` with selectors (browser, happy-dom) | [edit](src/edit/index.ts) |
+| `@dotgui/kit/diff` | `diffLines`, `diffHunks`, `countChanges` → line diffs of markup | [diff](src/diff/index.ts) |
 
 ### Examples
 

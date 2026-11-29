@@ -15,7 +15,9 @@
     "./package": "./src/package/index.ts",
     "./lint": "./src/lint/index.ts",
     "./autofix": "./src/autofix/index.ts",
-    "./rasterize": "./src/rasterize/index.ts"
+    "./rasterize": "./src/rasterize/index.ts",
+    "./edit": "./src/edit/index.ts",
+    "./diff": "./src/diff/index.ts"
   },
   "bin": {
     "gui-score": "./src/score/cli.ts"
@@ -52,6 +54,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "bun-types": "latest",
+    "happy-dom": "^20.10.3",
     "typescript": "^5.0.0"
   }
 }
