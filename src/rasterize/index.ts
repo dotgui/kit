@@ -2,6 +2,7 @@
  * @dotgui/kit/rasterize — turn a `.gui` into an image with the dotgui renderer.
  *
  *   rasterize(pkg, { format })   general primitive → image bytes (or a reason)
+ *   previewImage(pkg)            preview.webp bytes: lossy, size-capped (or a reason)
  *   renderPreview(pkg)           the packing helper → preview.webp, with a
  *                                placeholder + console warning when it fails
  *
@@ -49,7 +50,27 @@ export interface RasterizeOptions {
   mode?: Record<string, string>
   /** Fetch Google fonts and remote images. Default true. */
   network?: boolean
+  /**
+   * WebP only: encode lossy at this quality, 0–100. Left out, WebP is
+   * lossless (the renderer's own encoding), as before.
+   */
+  quality?: number
+  /**
+   * Cap the image's width (and `maxHeight` its height) in pixels by drawing at
+   * a smaller scale; never larger than `scale`. Left out, no cap.
+   */
+  maxWidth?: number
+  maxHeight?: number
 }
+
+/**
+ * What a package's preview.webp is drawn with. Lossy at 80 looks like the
+ * lossless render at a thumbnail's size and is about a tenth of its bytes
+ * (a 402-wide phone screen at 2×: ~600 KB lossless, ~50 KB at 80). Wide pages
+ * draw at a smaller scale so the preview stays a thumbnail, not a print, and
+ * no edge passes WebP's limit of 16383 px.
+ */
+export const PREVIEW_DEFAULTS = { format: 'webp', scale: 2, quality: 80, maxWidth: 1600, maxHeight: 16000 } as const satisfies RasterizeOptions
 
 export interface RasterizeResult {
   /** Image bytes, or undefined when `reason` is set. */
@@ -79,17 +100,71 @@ export async function rasterize(pkg: GuiPackage, opts: RasterizeOptions = {}): P
   // A standalone document draws as itself; a package draws its primary
   // document against its library and assets.
   const input = pkg.standalone ? pkg.xml : pack(pkg)
+  const format = opts.format ?? 'webp'
+  const draw = (scale: number) => screenshot(input, {
+    format,
+    scale,
+    page: pkg.standalone ? undefined : pkg.primary,
+    mode: opts.mode,
+    network: opts.network,
+  })
   try {
-    const { image } = await screenshot(input, {
-      format: opts.format ?? 'webp',
-      scale: opts.scale ?? 2,
-      page: pkg.standalone ? undefined : pkg.primary,
-      mode: opts.mode,
-      network: opts.network,
-    })
-    return { image }
+    const scale = opts.scale ?? 2
+    let shot = await draw(scale)
+    // Too big: draw again at the scale that fits. The renderer reports the
+    // document's size (at scale 1), known only once it has drawn.
+    // Half a pixel under the cap, since the renderer rounds the image size up.
+    const fit = Math.min(scale, ((opts.maxWidth ?? Infinity) - 0.5) / shot.width, ((opts.maxHeight ?? Infinity) - 0.5) / shot.height)
+    if (fit < scale) shot = await draw(fit)
+    if (format !== 'webp' || opts.quality === undefined) return { image: shot.image }
+    return { image: (await toLossyWebp(shot.image, opts.quality)) ?? shot.image }
   } catch (error) {
     return { reason: 'render-failed', error: String((error as Error)?.message ?? error) }
+  }
+}
+
+/** A package's preview.webp: lossy and size-capped (PREVIEW_DEFAULTS). Fails soft, like `rasterize`. */
+export async function previewImage(pkg: GuiPackage, opts: Pick<RasterizeOptions, 'scale' | 'mode' | 'network' | 'quality'> = {}): Promise<RasterizeResult> {
+  return rasterize(pkg, { ...PREVIEW_DEFAULTS, ...opts })
+}
+
+// ── Lossy WebP ──
+// The renderer's WebP is lossless (the Rust image crate has no lossy
+// encoder), so lossy WebP is re-encoded here with libwebp built for WASM
+// (@jsquash/webp): decode the renderer's lossless image, encode at `quality`.
+
+interface Codec {
+  decode: (bytes: ArrayBuffer) => Promise<{ data: Uint8ClampedArray; width: number; height: number }>
+  encode: (image: { data: Uint8ClampedArray; width: number; height: number }, options: { quality: number }) => Promise<ArrayBuffer>
+}
+let codec: Promise<Codec | null> | undefined
+
+/** libwebp, loaded once from the package's own .wasm files (no fetch, which Node can't do for files); null when it can't be. */
+function webpCodec(): Promise<Codec | null> {
+  codec ??= (async () => {
+    const [{ readFileSync }, { createRequire }, path] = await Promise.all([import('node:fs'), import('node:module'), import('node:path')])
+    const dir = path.dirname(createRequire(import.meta.url).resolve('@jsquash/webp/package.json'))
+    const [encoder, decoder] = await Promise.all([import('@jsquash/webp/encode.js'), import('@jsquash/webp/decode.js')])
+    // The encoder picks its SIMD build when the runtime has SIMD; hand it the matching module.
+    const simd = readFileSync(path.join(dir, 'codec/enc/webp_enc_simd.wasm'))
+    const encWasm = WebAssembly.validate(simd) ? simd : readFileSync(path.join(dir, 'codec/enc/webp_enc.wasm'))
+    await encoder.init(await WebAssembly.compile(encWasm))
+    await decoder.init(await WebAssembly.compile(readFileSync(path.join(dir, 'codec/dec/webp_dec.wasm'))))
+    return { decode: decoder.default, encode: encoder.default } as unknown as Codec
+  })().catch(() => null)
+  return codec
+}
+
+/** Lossless WebP bytes re-encoded lossy; null when the encoder isn't available (the caller keeps the lossless bytes). */
+async function toLossyWebp(lossless: Uint8Array, quality: number): Promise<Uint8Array | null> {
+  const webp = await webpCodec()
+  if (!webp) return null
+  try {
+    const pixels = await webp.decode(lossless.slice().buffer)
+    const lossy = new Uint8Array(await webp.encode(pixels, { quality: Math.max(0, Math.min(100, quality)) }))
+    return lossy.length < lossless.length ? lossy : lossless
+  } catch {
+    return null
   }
 }
 
@@ -123,7 +198,7 @@ const ADVICE: Record<RasterizeReason, string> = {
  * document cannot be drawn, so packing never hard-fails.
  */
 export async function renderPreview(pkg: GuiPackage, opts: PreviewOptions = {}): Promise<PreviewResult> {
-  const { image, reason, error } = await rasterize(pkg, { format: 'webp', scale: opts.scale })
+  const { image, reason, error } = await previewImage(pkg, { scale: opts.scale })
   if (image) return { webp: image, placeholder: false }
   if (!opts.silent) console.warn(`⚠  dotgui: ${ADVICE[reason!]}${error ? `\n     ${error}` : ''}`)
   return { webp: PLACEHOLDER_WEBP, placeholder: true, reason }

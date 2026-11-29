@@ -16,19 +16,29 @@ are read from disk; Google fonts and remote images are fetched over the network
 (pass `network: false` to stay offline).
 
 ```ts
-import { rasterize, renderPreview } from '@dotgui/kit/rasterize'
+import { previewImage, rasterize, renderPreview } from '@dotgui/kit/rasterize'
 
 const { image, reason } = await rasterize(pkg, { format: 'png', scale: 2 })
+const preview = await previewImage(pkg)                 // preview.webp bytes, or a reason
 const { webp, placeholder } = await renderPreview(pkg)   // for packing
 ```
 
 - **`rasterize(pkg, { format, scale, mode, network })`** — fails soft: returns
   image bytes or a `reason` (`no-renderer`, `render-failed`, with an `error`).
   A package draws its primary document against its library and assets.
-- **`renderPreview(pkg)`** — always returns usable `preview.webp` bytes: the
+  `quality` (WebP only) encodes lossy; `maxWidth`/`maxHeight` cap the image in
+  pixels by drawing at a smaller scale.
+- **`previewImage(pkg)`** — `preview.webp` as every tool should write it:
+  `PREVIEW_DEFAULTS`, lossy at quality 80, 2×, at most 1600 px wide and 16000
+  tall. Fails soft like `rasterize`.
+- **`renderPreview(pkg)`** — the same preview, always as usable bytes: the
   render, or a 1×1 placeholder with a console warning, so packing never fails.
 
-WebP is lossless. JPEG is drawn on white, since it has no transparency.
+The renderer's WebP is lossless (about 600 KB for a phone screen at 2×); with
+`quality`, the kit re-encodes it lossy with libwebp built for WASM
+(`@jsquash/webp`), about a tenth of that. If that encoder can't load, the
+lossless bytes come back instead. JPEG is drawn on white, since it has no
+transparency.
 
 ## Migrating from the headless-browser rasterizer
 
