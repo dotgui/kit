@@ -207,3 +207,21 @@ or validator ships once, atomically, to all of them — no version cascade.
 
 See [`../ARCHITECTURE.md`](../ARCHITECTURE.md) for the full consolidation decision
 and rationale.
+
+## Releasing
+
+Bump `version` in `package.json`, publish to npm, then release that same version. Tag that version and push the tag:
+
+```sh
+git tag -a vX.Y.Z -m "One-sentence summary of what changed.
+
+Details…" && git push origin vX.Y.Z
+```
+
+The tag push runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
+which creates a GitHub Release titled `@dotgui/kit X.Y.Z` with the tag message as its notes
+(`Co-Authored-By:` lines dropped; a lightweight tag uses the commit message).
+Keep the first paragraph to one plain-English sentence: the dotgui.org release
+banner shows the Release title plus that sentence. Tags containing `-`
+(`v1.0.0-beta.1`) become prereleases, and a tag that already has a Release is
+left alone.
