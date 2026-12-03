@@ -234,3 +234,73 @@ export function emptyLibrary(): { markup: string; doc: Document } {
   const markup = '<gui version="0.4.5" name="Library">\n</gui>\n'
   return { markup: '', doc: parse(markup)! }
 }
+
+export interface IconSource {
+  /** The component id: kebab-case, e.g. icon-search. */
+  id: string
+  /** The package path of the SVG, e.g. assets/icons/search.svg. */
+  src: string
+  /** A readable name: Icon/Search. */
+  name?: string
+}
+
+/**
+ * Icon components in the library: each a frame of the icon's size filled with
+ * a colour and masked by its SVG, so the colour is a token and an instance can
+ * change it (`color`). An icon that exists already is updated in place.
+ */
+export function addIcons(ctx: EditContext, icons: IconSource[], options: { color?: string; size?: number } = {}): string {
+  if (!icons.length) fail('no icons to add')
+  const library = ctx.library(true)!
+  const doc = library.doc
+  const ns = doc.documentElement.namespaceURI
+  const size = String(options.size ?? 24)
+  const colour = options.color ?? '#000000'
+  // Library icons can only use the library's tokens.
+  if (colour.startsWith('$') && !declarationOf(doc, colour)) {
+    const elsewhere = ctx.screens().find((ws) => declarationOf(ws.doc, colour))
+    fail(`${colour} isn't in the library, so library icons can't use it${elsewhere ? `: gui promote ${colour} first (it's on ${elsewhere.name})` : ''}; or give a colour the library has`)
+  }
+  const block = blockOf(doc, 'components')
+  const added: string[] = []
+  const updated: string[] = []
+  for (const icon of icons) {
+    if (!/^[a-z][a-z0-9-]*$/.test(icon.id)) fail(`icon ids are kebab-case: ${icon.id}`)
+    const shapeId = `${icon.id}-shape`
+    const existing = Array.from(block.children).find((child) => child.getAttribute('id') === icon.id)
+    if (existing) {
+      const shape = existing.querySelector(`[id="${shapeId}"]`) ?? fail(`${icon.id} exists but isn't an icon component (no ${shapeId}); pick another id`)
+      shape.setAttribute('mask-src', icon.src)
+      shape.setAttribute('w', size)
+      shape.setAttribute('h', size)
+      updated.push(icon.id)
+      continue
+    }
+    const component = doc.createElementNS(ns, 'component')
+    component.setAttribute('id', icon.id)
+    component.setAttribute('name', icon.name ?? `Icon/${icon.id.replace(/^icon-/, '').replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())}`)
+    const props = doc.createElementNS(ns, 'props')
+    const prop = doc.createElementNS(ns, 'prop')
+    prop.setAttribute('name', 'color')
+    prop.setAttribute('type', 'color')
+    prop.setAttribute('target', shapeId)
+    props.appendChild(prop)
+    component.appendChild(props)
+    const shape = doc.createElementNS(ns, 'frame')
+    shape.setAttribute('id', shapeId)
+    shape.setAttribute('w', size)
+    shape.setAttribute('h', size)
+    shape.setAttribute('fill', colour)
+    shape.setAttribute('mask-src', icon.src)
+    component.appendChild(shape)
+    block.appendChild(component)
+    added.push(icon.id)
+  }
+  ctx.touchLibrary()
+  const first = added[0] ?? updated[0]
+  return [
+    added.length ? `added ${added.length} icon component${added.length === 1 ? '' : 's'} to the library (${added.join(', ')})` : '',
+    updated.length ? `updated ${updated.join(', ')}` : '',
+    `place one with <instance component="${first}" color="…" />`,
+  ].filter(Boolean).join('; ')
+}

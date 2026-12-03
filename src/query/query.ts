@@ -24,7 +24,7 @@ import { runOp } from './ops'
 import { componentize } from './componentize'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
-import { autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext } from './system'
+import { addIcons, autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext, type IconSource } from './system'
 import { addProp, checkPlaced, declaredComponent, makeVariants, propOwner, propsOf, removeProp, renameProp, switchVariant, type PropInfo, type PropType, type VariantLooks } from './components'
 import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
 import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
@@ -140,6 +140,8 @@ export interface Query {
   resolve(needs: string[] | string): ResolveResult
   /** A component (or a set, or one variant) by id or name, wherever it's declared: edit its body like any layers. */
   component(id: string): Collection
+  /** Icon components in the library from SVG assets: masked frames whose colour is a token and a prop. */
+  addIcons(icons: IconSource[], options?: { color?: string; size?: number }): Query
   /** Moves a component, token or style from the screens into the library, with what it uses. */
   promote(name: string): Query
   /** Every raw colour a visible token already has becomes the token; `near` takes close ones too. */
@@ -1393,6 +1395,10 @@ function dollar(design: Design, home: Workspace): Query {
       }
       const known = places.flatMap((ws) => Array.from(ws.doc.querySelectorAll('component, component-set')).filter(isDeclaration).map((el) => el.getAttribute('id') ?? ''))
       fail(`no component ${id}; components: ${[...new Set(known)].join(', ') || 'none'}`)
+    },
+    addIcons: (icons: IconSource[], options: { color?: string; size?: number } = {}) => {
+      design.change(() => design.note(addIcons(design.context(), icons, options)))
+      return $
     },
     promote: (name: string) => {
       design.change(() => design.note(promote(design.context(), name)))

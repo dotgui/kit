@@ -76,3 +76,18 @@ describe('design-system edits', () => {
     expect(screens['sale.guix']).toContain('<text value="#111827 text" fill="$ink" />')
   })
 })
+
+describe('icons', () => {
+  test('library icon components: a masked frame, its colour a prop; re-adding updates in place', () => {
+    expect(() => open().addIcons([{ id: 'icon-search', src: 'assets/icons/search.svg' }], { color: '$ink' })).toThrow("$ink isn't in the library, so library icons can't use it: gui promote $ink first (it's on shop.guix)")
+    const $ = open(true)
+    $.addIcons([{ id: 'icon-search', src: 'assets/icons/search.svg' }], { color: '$paper', size: 20 })
+    $.addIcons([{ id: 'icon-search', src: 'assets/icons/search-2.svg' }], { size: 24 })
+    expect($.log()).toEqual([
+      'added 1 icon component to the library (icon-search); place one with <instance component="icon-search" color="…" />',
+      'updated icon-search; place one with <instance component="icon-search" color="…" />',
+    ])
+    const { library } = $.save()
+    expect(library).toContain('<component id="icon-search" name="Icon/Search"><props><prop name="color" type="color" target="icon-search-shape" /></props><frame id="icon-search-shape" w="24" h="24" fill="$paper" mask-src="assets/icons/search-2.svg" /></component>')
+  })
+})
