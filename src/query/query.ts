@@ -25,6 +25,7 @@ import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attri
 import { describeSnapshots } from './changes'
 import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
 import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
+import { values, type ValuesPart, type ValuesResult } from '../analyze/values'
 
 // ── Types ──
 
@@ -120,6 +121,8 @@ export interface Query {
   audit(options?: AuditOptions): AuditResult
   /** Layers built the same way on every screen, with the component each group would become. */
   similar(options?: SimilarOptions): SimilarResult
+  /** Every colour, type setting and spacing value on every screen, by how it's used. */
+  values(options?: { only?: ValuesPart[] }): ValuesResult
   token(name: string, value: string | number | Record<string, string>): Query
   rename(from: string, to: string): Query
   tokenize(value: string, name: string): Query
@@ -1174,6 +1177,7 @@ function dollar(design: Design, home: Workspace): Query {
     hardcoded: () => text(hardcodedCommand(home)),
     audit: (options: AuditOptions = {}) => audit(home, options),
     similar: (options: SimilarOptions = {}) => similar(home, options),
+    values: (options: { only?: ValuesPart[] } = {}) => values(home, options),
     token: (name: string, value: string | number | Record<string, string>) => designWide('token', () => {
       if (value !== null && typeof value === 'object') return runOp(home, { op: 'token', name, modes: value })
       return runOp(home, { op: 'token', name, value: String(value) })

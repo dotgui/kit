@@ -10,8 +10,12 @@
  *   similar(ws)      layers built the same way, grouped, with the component each
  *                    would become: props, variant axes, drift, or an existing match
  *
+ *   values(ws)       every colour, type setting and spacing value by how it's used,
+ *                    text and icons with what they sit on and the contrast
+ *
  * Deterministic and local: no rendering, no model. Works on a query Workspace
  * (`@dotgui/kit/query`), so it covers every screen the host's storage has.
  */
 export { audit, auditCheck, auditText, AUDIT_CATEGORIES, type AuditCategory, type AuditOptions, type AuditResult, type AuditUse, type Finding } from './audit'
 export { similar, similarText, type SimilarAxis, type SimilarDrift, type SimilarGroup, type SimilarOptions, type SimilarProp, type SimilarResult, type SimilarUse } from './similar'
+export { values, valuesText, type ColourRole, type ColourUse, type SpacingUse, type TypeUse, type ValuesPart, type ValuesResult } from './values'

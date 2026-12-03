@@ -46,7 +46,7 @@ export interface AuditOptions {
 // ── Helpers ──
 
 /** FNV-1a, 4 hex digits: short, stable ids. */
-function hash(text: string): string {
+export function hash(text: string): string {
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i += 1) {
     h ^= text.charCodeAt(i)
@@ -62,7 +62,7 @@ function finding(category: AuditCategory, key: string, rest: Omit<Finding, 'id' 
 const NON_LAYER = new Set(['appearance', 'segment', 'props'])
 
 /** The layer an element belongs to: itself, or the layer holding its appearance/segment. */
-function owner(el: Element): Element {
+export function owner(el: Element): Element {
   let node: Element = el
   while (node.parentElement && NON_LAYER.has(node.tagName)) node = node.parentElement
   for (let up: Element | null = node; up; up = up.parentElement) if (up.parentElement && NON_LAYER.has(up.tagName)) node = up.parentElement
@@ -70,7 +70,7 @@ function owner(el: Element): Element {
 }
 
 /** Every element of a screen's layout (layers and their appearance children). */
-function layoutElements(ws: Workspace): Element[] {
+export function layoutElements(ws: Workspace): Element[] {
   const root = layoutRoot(ws.doc)
   return root ? [root, ...Array.from(root.getElementsByTagName('*'))] : []
 }
@@ -96,13 +96,13 @@ function tokenColours(ws: Workspace): Array<{ name: string; rgb: RGB }> {
 }
 
 /** A value with its $tokens resolved (default mode). */
-function resolveValue(ws: Workspace, value: string | null): string | null {
+export function resolveValue(ws: Workspace, value: string | null): string | null {
   if (value === null) return null
   const tokens = allTokens(ws)
   return value.replace(/\$([A-Za-z_][\w-]*)/g, (whole, name: string) => tokens.find((token) => token.name === name)?.raw[0] ?? whole)
 }
 
-function textStyle(ws: Workspace, el: Element): Element | null {
+export function textStyle(ws: Workspace, el: Element): Element | null {
   const name = el.getAttribute('text-style')
   if (!name) return null
   const styles = [...styleElements(ws.doc), ...(ws.library ? styleElements(ws.library.doc) : [])]
@@ -110,7 +110,7 @@ function textStyle(ws: Workspace, el: Element): Element | null {
 }
 
 /** A text layer's font size and weight, from itself or its text style. */
-function textMetrics(ws: Workspace, el: Element): { size: number | null; weight: number } {
+export function textMetrics(ws: Workspace, el: Element): { size: number | null; weight: number } {
   const style = textStyle(ws, el)
   const read = (attr: string) => resolveValue(ws, el.getAttribute(attr) ?? style?.getAttribute(attr) ?? null)
   const size = Number.parseFloat(read('font-size') ?? '')
@@ -119,7 +119,7 @@ function textMetrics(ws: Workspace, el: Element): { size: number | null; weight:
 }
 
 /** The solid colour behind a layer: the nearest ancestor with a plain fill. Null over gradients and images. */
-function backgroundOf(ws: Workspace, el: Element): RGB | null {
+export function backgroundOf(ws: Workspace, el: Element): RGB | null {
   for (let node = el.parentElement; node && node.tagName !== 'gui'; node = node.parentElement) {
     const fill = resolveValue(ws, node.getAttribute('fill'))
     if (!fill || fill === 'none' || fill === 'transparent') continue
@@ -131,7 +131,7 @@ function backgroundOf(ws: Workspace, el: Element): RGB | null {
   return null
 }
 
-function hexOf(rgb: RGB): string {
+export function hexOf(rgb: RGB): string {
   return `#${[rgb.r, rgb.g, rgb.b].map((part) => Math.round(part).toString(16).padStart(2, '0')).join('')}`
 }
 
