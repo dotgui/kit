@@ -7,9 +7,10 @@ import { parseColor, contrastRatio, type RGB } from '../score/util/contrast'
 import { handleOf, layoutRoot, type Workspace } from '../query/doc'
 import { allTokens, componentElements, styleElements } from '../query/read'
 import { screensOf } from '../query/design'
+import { flows } from './flows'
 
-export type AuditCategory = 'values' | 'drift' | 'a11y' | 'tokens' | 'components'
-export const AUDIT_CATEGORIES: readonly AuditCategory[] = ['values', 'drift', 'a11y', 'tokens', 'components']
+export type AuditCategory = 'values' | 'drift' | 'a11y' | 'nav' | 'tokens' | 'components'
+export const AUDIT_CATEGORIES: readonly AuditCategory[] = ['values', 'drift', 'a11y', 'nav', 'tokens', 'components']
 
 export interface AuditUse {
   screen: string
@@ -357,6 +358,15 @@ function undeclaredComponents(screens: Workspace[]): Finding[] {
   })
 }
 
+/** Navigation that doesn't fit: a deeper step with a tab bar, a wrong active tab, no way back. */
+function navigation(ws: Workspace): Finding[] {
+  return flows(ws).issues.map((issue) => finding('nav', `${issue.screen}:${issue.what}`, {
+    level: 'warn',
+    title: issue.screen ? `${issue.screen}: ${issue.what}` : issue.what,
+    uses: [{ screen: issue.screen || 'design', handle: issue.handle ?? '' }],
+  }))
+}
+
 // ── The audit ──
 
 const RANK = { error: 0, warn: 1, info: 2 }
@@ -368,6 +378,7 @@ export function audit(ws: Workspace, options: AuditOptions = {}): AuditResult {
   const findings = [
     ...(want('components') ? undeclaredComponents(screens) : []),
     ...(want('a11y') ? accessibility(screens) : []),
+    ...(want('nav') ? navigation(ws) : []),
     ...(want('drift') ? drift(screens) : []),
     ...(want('values') ? rawColours(screens, options.minUses ?? 1) : []),
     ...(want('tokens') ? deadTokens(screens) : []),

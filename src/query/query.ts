@@ -26,6 +26,8 @@ import { describeSnapshots } from './changes'
 import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
 import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
 import { values, type ValuesPart, type ValuesResult } from '../analyze/values'
+import { flows, landmarks, type FlowsResult, type ScreenLandmarks } from '../analyze/flows'
+import { designMap } from '../analyze/map'
 
 // ── Types ──
 
@@ -110,7 +112,8 @@ export interface Query {
   screen(name: string): Query
   screens(): string
   outline(options?: { depth?: number }): string
-  map(): string
+  /** This screen at a glance; `{ design: true }`: the whole design in about 60 lines. */
+  map(options?: { design?: boolean }): string
   context(request: string, options?: { target?: string; allScreens?: boolean }): string
   tokens(filter?: string, options?: { type?: string }): string
   styles(filter?: string): string
@@ -123,6 +126,10 @@ export interface Query {
   similar(options?: SimilarOptions): SimilarResult
   /** Every colour, type setting and spacing value on every screen, by how it's used. */
   values(options?: { only?: ValuesPart[] }): ValuesResult
+  /** Per screen: status bar, header, back, tab bar, main action, sheet. */
+  landmarks(): { covered: number; total: number; screens: ScreenLandmarks[] }
+  /** Top-level screens vs deeper steps, and what doesn't fit. */
+  flows(): FlowsResult
   token(name: string, value: string | number | Record<string, string>): Query
   rename(from: string, to: string): Query
   tokenize(value: string, name: string): Query
@@ -1167,7 +1174,7 @@ function dollar(design: Design, home: Workspace): Query {
     screen: (name: string) => dollar(design, design.screen(design.find(name))),
     screens: () => text(screensCommand(home)),
     outline: (options: { depth?: number } = {}) => text(outlineCommand(home, undefined, { depth: options.depth })),
-    map: () => text(mapCommand(home)),
+    map: (options: { design?: boolean } = {}) => text(options.design ? designMap(home) : mapCommand(home)),
     context: (request: string, options: { target?: string; allScreens?: boolean } = {}) => text(contextCommand(home, request, options)),
     // Design-wide: every screen and the library.
     tokens: (filter?: string, options: { type?: string } = {}) => text(tokensAcross(home, filter, { type: options.type })),
@@ -1178,6 +1185,8 @@ function dollar(design: Design, home: Workspace): Query {
     audit: (options: AuditOptions = {}) => audit(home, options),
     similar: (options: SimilarOptions = {}) => similar(home, options),
     values: (options: { only?: ValuesPart[] } = {}) => values(home, options),
+    landmarks: () => landmarks(home),
+    flows: () => flows(home),
     token: (name: string, value: string | number | Record<string, string>) => designWide('token', () => {
       if (value !== null && typeof value === 'object') return runOp(home, { op: 'token', name, modes: value })
       return runOp(home, { op: 'token', name, value: String(value) })

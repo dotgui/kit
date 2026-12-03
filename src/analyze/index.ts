@@ -13,9 +13,16 @@
  *   values(ws)       every colour, type setting and spacing value by how it's used,
  *                    text and icons with what they sit on and the contrast
  *
+ *   landmarks(ws)    per screen: status bar, header, back, tab bar, main action, sheet
+ *   flows(ws)        top-level screens vs deeper steps, and what doesn't fit
+ *
+ *   designMap(ws)    the whole design in about 60 lines (gui map --design)
+ *
  * Deterministic and local: no rendering, no model. Works on a query Workspace
  * (`@dotgui/kit/query`), so it covers every screen the host's storage has.
  */
 export { audit, auditCheck, auditText, AUDIT_CATEGORIES, type AuditCategory, type AuditOptions, type AuditResult, type AuditUse, type Finding } from './audit'
 export { similar, similarText, type SimilarAxis, type SimilarDrift, type SimilarGroup, type SimilarOptions, type SimilarProp, type SimilarResult, type SimilarUse } from './similar'
 export { values, valuesText, type ColourRole, type ColourUse, type SpacingUse, type TypeUse, type ValuesPart, type ValuesResult } from './values'
+export { flows, flowsText, landmarks, landmarksText, screenLandmarks, type Evidence, type FlowScreen, type FlowsResult, type Landmark, type LandmarkKind, type ScreenLandmarks } from './flows'
+export { designMap } from './map'
