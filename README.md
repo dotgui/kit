@@ -116,6 +116,7 @@ linked below.
 | `@dotgui/kit/autofix` | `autofixMarkup(...)` → deterministic repair | [autofix](src/autofix/README.md) |
 | `@dotgui/kit/rasterize` | `rasterize`/`renderPreview` → image / `preview.webp`, via `@dotgui/render` | [rasterize](src/rasterize/README.md) |
 | `@dotgui/kit/edit` | layer ops (`insertAt`, `duplicateAt`, `moveTo`, `wrapAt`, `unwrapAt`, `removeAt`, `elementAt`/`pathOf`), tokens (`addToken`, `setTokenValue`, `renameToken`, `declareModes`), styles (`renameTextStyle`, `renamePaintStyle`), `createComponent` — on a DOM `Document` with selectors (browser, happy-dom) | [edit](src/edit/index.ts) |
+| `@dotgui/kit/query` | jQuery for `.gui`: `const $ = query(pkg)`, then `$('instance', { of: 'button' }).set({ radius: 12 })`, then `$.save()` (lint-checked, all or nothing). Also the pieces it's built on: the read commands, the ops (`runOp`/`runOps`), `pendingSave`, and the semantic diff (`describeSnapshots`). In Node, pass a DOM with selectors (happy-dom) | [spec](src/query/SPEC.md) · [cheat sheet](src/query/CHEATSHEET.md) |
 | `@dotgui/kit/diff` | `diffLines`, `diffHunks`, `countChanges` → line diffs of markup | [diff](src/diff/index.ts) |
 
 ### Examples

@@ -10,6 +10,9 @@
  *   @dotgui/kit/score       CCAC quality scorer (local, zero-AI)
  *   @dotgui/kit/package     pack / unpack .gui
  *   @dotgui/kit/rasterize   images, drawn by the Rust renderer (@dotgui/render)
+ *   @dotgui/kit/query       jQuery for .gui: find layers, change them, save once (lint-checked)
+ *   @dotgui/kit/edit        low-level layer, token and style helpers on a DOM document
+ *   @dotgui/kit/diff        line diffs of markup
  *
  * Drawing is not here: the one renderer is @dotgui/render, natively, in Node,
  * and on a <gui-canvas> in the browser.
