@@ -23,6 +23,7 @@ import { componentsAcross, refsAcross, tokensAcross } from './design'
 import { runOp } from './ops'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
+import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
 
 // ── Types ──
 
@@ -114,6 +115,8 @@ export interface Query {
   components(filter?: string): string
   refs(name: string): string
   hardcoded(): string
+  /** Every screen: raw values, drift, accessibility, unused tokens, components a screen can't see (@dotgui/kit/analyze). */
+  audit(options?: AuditOptions): AuditResult
   token(name: string, value: string | number | Record<string, string>): Query
   rename(from: string, to: string): Query
   tokenize(value: string, name: string): Query
@@ -1166,6 +1169,7 @@ function dollar(design: Design, home: Workspace): Query {
     components: (filter?: string) => text(componentsAcross(home, filter)),
     refs: (name: string) => text(refsAcross(home, name)),
     hardcoded: () => text(hardcodedCommand(home)),
+    audit: (options: AuditOptions = {}) => audit(home, options),
     token: (name: string, value: string | number | Record<string, string>) => designWide('token', () => {
       if (value !== null && typeof value === 'object') return runOp(home, { op: 'token', name, modes: value })
       return runOp(home, { op: 'token', name, value: String(value) })

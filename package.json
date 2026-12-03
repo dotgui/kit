@@ -18,6 +18,7 @@
     "./rasterize": "./src/rasterize/index.ts",
     "./edit": "./src/edit/index.ts",
     "./query": "./src/query/index.ts",
+    "./analyze": "./src/analyze/index.ts",
     "./diff": "./src/diff/index.ts"
   },
   "bin": {
