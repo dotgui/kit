@@ -25,7 +25,7 @@ import { componentize } from './componentize'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
 import { autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext } from './system'
-import { addProp, declaredComponent, makeVariants, propOwner, propsOf, removeProp, renameProp, switchVariant, type PropInfo, type PropType, type VariantLooks } from './components'
+import { addProp, checkPlaced, declaredComponent, makeVariants, propOwner, propsOf, removeProp, renameProp, switchVariant, type PropInfo, type PropType, type VariantLooks } from './components'
 import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
 import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
 import { values, type ValuesPart, type ValuesResult } from '../analyze/values'
@@ -891,7 +891,7 @@ export class Collection {
       const lines: string[] = []
       for (const { el, ws } of this.items) {
         const before = this.where({ el, ws })
-        const elements = parseFragment(ws.doc, markup)
+        const elements = checkPlaced(ws, parseFragment(ws.doc, markup))
         el.replaceWith(...elements)
         made.push(...elements.map((one) => ({ el: one, ws })))
         lines.push(`${before} → ${elements.map((one) => handleOf(one)).join(', ')}`)
@@ -1106,7 +1106,7 @@ export class Collection {
         for (const { el, ws } of this.items) {
           const [parent, index] = place(el)
           if (!isContainer(parent) && parent.tagName !== 'slot') fail(`${handleOf(parent)} is <${parent.tagName}>, which can't hold layers`)
-          lines.push(`inserted → ${insertAt(parent, index, parseFragment(ws.doc, content)).map((path) => path.join('.')).join(', ')}`)
+          lines.push(`inserted → ${insertAt(parent, index, checkPlaced(ws, parseFragment(ws.doc, content))).map((path) => path.join('.')).join(', ')}`)
         }
         return lines.join('; ')
       }

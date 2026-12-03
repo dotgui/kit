@@ -9,6 +9,7 @@
 // same layer in each.
 import { fail, handleOf, type Workspace } from './doc'
 import type { EditContext } from './system'
+import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES } from '../schema/attributes'
 
 const NON_LAYER = new Set(['appearance', 'segment', 'props'])
 const PROP_TYPES = ['string', 'boolean', 'number', 'color', 'image', 'component', 'style'] as const
@@ -301,4 +302,64 @@ export function switchVariant(ws: Workspace, instance: Element, values: Record<s
   if (!match) fail(`${set.getAttribute('id')} has no variant with ${Object.entries(wanted).map(([axis, value]) => `${axis}=${value}`).join(', ')}`)
   instance.setAttribute('component', match.getAttribute('id') ?? '')
   return match.getAttribute('id') ?? ''
+}
+
+const ANY_ATTRIBUTE = new Set([...Object.values(TAG_ATTRIBUTES).flat(), ...SHARED_ATTRIBUTES, 'name', 'role', 'slot', 'description', 'id'])
+
+function editDistance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= a.length; i += 1) {
+    let previous = row[0]
+    row[0] = i
+    for (let j = 1; j <= b.length; j += 1) {
+      const next = row[j]
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1))
+      previous = next
+    }
+  }
+  return row[b.length]
+}
+
+/** Every component id a screen can place: its own and the library's, variants included. */
+export function placeableComponents(ws: Workspace): string[] {
+  const ids: string[] = []
+  for (const doc of [ws.doc, ws.library?.doc]) {
+    if (!doc) continue
+    for (const el of Array.from(doc.querySelectorAll('component, component-set > variant'))) {
+      const id = el.getAttribute('id')
+      if (id && !ids.includes(id)) ids.push(id)
+    }
+  }
+  return ids
+}
+
+/**
+ * Markup about to be placed: every <instance> in it must name a component the
+ * screen can see, and pass only its props (or real attributes). Fails with the
+ * real names, so nothing broken is saved; returns the elements.
+ */
+export function checkPlaced(ws: Workspace, elements: Element[]): Element[] {
+  for (const root of elements) {
+    for (const instance of [root, ...Array.from(root.getElementsByTagName('*'))].filter((el) => el.tagName === 'instance')) {
+      const id = instance.getAttribute('component')
+      if (!id) fail('an <instance> needs component="<id>"')
+      const component = declaredComponent(ws, id)
+      if (!component) {
+        const known = placeableComponents(ws)
+        const near = known.filter((name) => editDistance(name, id) <= 2)
+        fail(`no component ${id} on ${ws.name} or in the library${near.length ? `; did you mean ${near.join(' or ')}?` : ''}; components: ${known.join(', ') || 'none'}`)
+      }
+      if (component.tagName === 'component-set') {
+        const variants = Array.from(component.children).filter((child) => child.tagName === 'variant').map((variant) => variant.getAttribute('id'))
+        fail(`${id} is a set: place one of its variants (${variants.join(', ')})`)
+      }
+      const props = propsOf(component).map((prop) => prop.name)
+      for (const attr of instance.getAttributeNames()) {
+        if (attr === 'component' || props.includes(attr) || ANY_ATTRIBUTE.has(attr) || attr.startsWith('data-')) continue
+        const near = props.filter((name) => editDistance(name, attr) <= 2)
+        fail(`${id} has no prop "${attr}"${near.length ? `; did you mean ${near.join(' or ')}?` : ''}; it has: ${props.join(', ') || 'none'}`)
+      }
+    }
+  }
+  return elements
 }

@@ -101,3 +101,22 @@ describe('editing components', () => {
     expect(() => $.component('button').variants({ state: ['a', 'b'] }, { 'state=c': { fill: '$grey' } })).toThrow('look "state=c": state has no value c')
   })
 })
+
+describe('placing components', () => {
+  test('a wrong component or prop fails with the real names; a right one goes in', () => {
+    const $ = open()
+    expect(() => $('col', { name: 'Screen' }).append('<instance component="buton" label="x" />')).toThrow('no component buton on cart.guix or in the library; did you mean button?; components: button')
+    expect(() => $('col', { name: 'Screen' }).append('<instance component="button" lable="x" />')).toThrow('button has no prop "lable"; did you mean label?; it has: label')
+    $('col', { name: 'Screen' }).append('<row w="fill"><instance component="button" label="Help" w="fill" /></row>')
+    expect($.save().screens['cart.guix']).toContain('<instance component="button" label="Help" w="fill" />')
+  })
+
+  test('a set is placed by one of its variants', () => {
+    const $ = open()
+    $.component('button').variants({ state: ['default', 'disabled'] })
+    $('text', { name: 'Title' }).after('<instance component="button-disabled" label="Wait" />')
+    expect($.log()[1]).toMatch(/^inserted → /)
+    // A failed change drops everything pending, so this comes last.
+    expect(() => $('text', { name: 'Title' }).after('<instance component="button" />')).toThrow('button is a set: place one of its variants (button-default, button-disabled)')
+  })
+})

@@ -10,6 +10,7 @@ import { cmd, declarationBlocks, fail, handleOf, isDeclaration, layoutRoot, pars
 import { allTokens } from './read'
 import { screensOf } from './design'
 import { componentize } from './componentize'
+import { checkPlaced } from './components'
 
 export type Op =
   | { op: 'set'; target: string; attrs: Record<string, string | null> }
@@ -143,12 +144,12 @@ export function runOp(ws: Workspace, op: Op): string {
     }
     case 'replace': {
       const el = layer(ws, op.target)
-      const elements = parseFragment(doc, op.markup)
+      const elements = checkPlaced(ws, parseFragment(doc, op.markup))
       el.replaceWith(...elements)
       return `replaced ${op.target} → ${handles(elements)}`
     }
     case 'insert': {
-      const elements = parseFragment(doc, op.markup)
+      const elements = checkPlaced(ws, parseFragment(doc, op.markup))
       let parent: Element
       let index: number
       if (op.after || op.before) {
