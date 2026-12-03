@@ -141,6 +141,26 @@ neither place is reported by the ordinary checks (`UNRESOLVED_TOKEN`, …).
 
 `flatten` inlines the whole library part, not only the names a document uses.
 
+### The board (RFC-0058)
+
+A document's root may carry `x`/`y`: where its screen sits on the package's
+board. Every consumer lays the board out with the same function, so every tool
+draws the same one:
+
+```ts
+import { boardPosition, resolveBoard, withBoardPosition, BOARD_GAP } from '@dotgui/kit/package'
+import { layoutBoard, lintBoard } from '@dotgui/kit/rasterize'
+
+boardPosition(xml)                 // { kind: 'placed', x, y } | { kind: 'unplaced' } | { kind: 'half' }
+resolveBoard(screens)              // boxes in document order + issues; you supply each screen's w/h
+await layoutBoard(pkg)             // the same, each screen measured by the renderer
+await lintBoard(pkg)               // board-half-position, board-overlap, board-position-on-library
+withBoardPosition(xml, 490, 0)     // writes the root's x/y; every other byte kept
+```
+
+Editors write nothing on open; on the first board change they write every
+document's resolved position, then only the screens that move (§6).
+
 ## Standalone documents
 
 Bare markup (not a ZIP) unpacks as a **standalone document** (`pkg.standalone`,
