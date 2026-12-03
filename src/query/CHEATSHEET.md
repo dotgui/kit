@@ -69,6 +69,19 @@ $('col', { name: 'Card*', within: 'all' }).componentize('Card')   // across scre
 $('row', { name: 'Promo*' }).swap('banner')                       // hand-built copies → instances, content as props
 ```
 
+Components:
+
+```js
+$.component('button').find('row').set({ radius: 12 })        // edit the body: every instance follows
+$.component('card').addProp('badge', '#card-badge', { bind: 'visible' })
+$.component('card').renameProp('title', 'heading')            // instances on every screen follow
+$.component('button').variants({ state: ['default', 'disabled'] }, { 'state=disabled': { fill: '$grey' } })
+$('instance', { of: 'button' }).variant({ state: 'disabled' }).props({ label: 'Wait' })   // real names only
+$.addIcons([{ id: 'icon-search', src: 'assets/icons/search.svg' }], { color: '$ink' })
+```
+
+Markup you insert is checked: a wrong component or prop name fails with the real ones.
+
 Questions about the whole design (data, every screen):
 
 ```js
@@ -77,6 +90,7 @@ $.similar()                            // repeated layouts → props, variants, 
 $.values()                             // colours, type, spacing by how they're used
 $.flows()  ·  $.landmarks()            // top-level vs deeper screens; header, back, tab bar
 $.map({ design: true })                // the whole design in ~60 lines
+$.resolve('header, card, tab bar')     // needs → matched · possible · missing (with the role)
 ```
 
 ## Check and save
