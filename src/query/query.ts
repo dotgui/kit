@@ -24,6 +24,7 @@ import { runOp } from './ops'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
 import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
+import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
 
 // ── Types ──
 
@@ -117,6 +118,8 @@ export interface Query {
   hardcoded(): string
   /** Every screen: raw values, drift, accessibility, unused tokens, components a screen can't see (@dotgui/kit/analyze). */
   audit(options?: AuditOptions): AuditResult
+  /** Layers built the same way on every screen, with the component each group would become. */
+  similar(options?: SimilarOptions): SimilarResult
   token(name: string, value: string | number | Record<string, string>): Query
   rename(from: string, to: string): Query
   tokenize(value: string, name: string): Query
@@ -1170,6 +1173,7 @@ function dollar(design: Design, home: Workspace): Query {
     refs: (name: string) => text(refsAcross(home, name)),
     hardcoded: () => text(hardcodedCommand(home)),
     audit: (options: AuditOptions = {}) => audit(home, options),
+    similar: (options: SimilarOptions = {}) => similar(home, options),
     token: (name: string, value: string | number | Record<string, string>) => designWide('token', () => {
       if (value !== null && typeof value === 'object') return runOp(home, { op: 'token', name, modes: value })
       return runOp(home, { op: 'token', name, value: String(value) })
