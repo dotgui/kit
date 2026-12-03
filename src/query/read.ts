@@ -23,7 +23,7 @@ const STYLE_ATTR: Record<string, string> = { 'text-style': 'text-style', 'fill-s
 const REF = /\$([A-Za-z_][A-Za-z0-9_-]*)/g
 const HEX = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6})(?![0-9a-fA-F])/g
 
-function more(count: number, shown: number, hint: string): string[] {
+export function more(count: number, shown: number, hint: string): string[] {
   return count > shown ? [`… +${count - shown} more; ${hint}`] : []
 }
 
@@ -74,11 +74,11 @@ export function allTokens(ws: Workspace): Token[] {
   return tokens
 }
 
-function styleElements(doc: Document): Element[] {
+export function styleElements(doc: Document): Element[] {
   return declarationBlocks(doc, 'styles').flatMap((block) => Array.from(block.children).filter((el) => STYLE_TAGS.has(el.tagName)))
 }
 
-function componentElements(doc: Document): Element[] {
+export function componentElements(doc: Document): Element[] {
   return declarationBlocks(doc, 'components').flatMap((block) =>
     Array.from(block.children).filter((el) => el.tagName === 'component' || el.tagName === 'component-set'))
 }
@@ -96,7 +96,7 @@ function findComponent(ws: Workspace, id: string): { el: Element; library: boole
 }
 
 /** `$name` references by name, counted over every attribute of the document. */
-function tokenRefCounts(doc: Document | undefined): Map<string, number> {
+export function tokenRefCounts(doc: Document | undefined): Map<string, number> {
   const counts = new Map<string, number>()
   if (!doc) return counts
   for (const el of Array.from(doc.getElementsByTagName('*'))) {
@@ -121,7 +121,7 @@ function usesText(here: number, library: number): string {
   return library ? `${here} here, ${library} in library` : `${here} use${here === 1 ? '' : 's'}`
 }
 
-function matchesFilter(text: string, filter?: string): boolean {
+export function matchesFilter(text: string, filter?: string): boolean {
   return !filter || text.toLowerCase().includes(filter.toLowerCase())
 }
 
@@ -162,7 +162,7 @@ export function stylesCommand(ws: Workspace, filter?: string, options: { limit?:
 }
 
 /** A set's variants by their axes (`size: m|l, state: default|hover`), not by every id. */
-function variantSummary(variants: Element[]): string {
+export function variantSummary(variants: Element[]): string {
   if (!variants.length) return ''
   const axes = new Map<string, Set<string>>()
   for (const variant of variants) {
@@ -178,7 +178,7 @@ function variantSummary(variants: Element[]): string {
   return `${variants.length} variant${variants.length === 1 ? '' : 's'} (${short(text, 160)})`
 }
 
-function propsOf(component: Element): Element[] {
+export function propsOf(component: Element): Element[] {
   return Array.from(component.querySelectorAll(':scope > props > prop, :scope > prop'))
 }
 

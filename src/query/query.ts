@@ -16,10 +16,10 @@ import {
   layoutRoot, openWorkspace, parse, parseFragment, resolve, compactMarkup, type DesignSource, type Workspace,
 } from './doc'
 import {
-  allTokens, componentsCommand, hardcodedCommand, inspectCommand, mapCommand, outlineCommand, refsCommand,
-  screensCommand, stylesCommand, tokensCommand,
+  allTokens, hardcodedCommand, inspectCommand, mapCommand, outlineCommand, screensCommand, stylesCommand,
 } from './read'
 import { contextCommand } from './context'
+import { componentsAcross, refsAcross, tokensAcross } from './design'
 import { runOp } from './ops'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
@@ -1130,7 +1130,9 @@ function select(design: Design, home: Workspace, selector: Selector | undefined,
         }
         continue
       }
-      for (const el of screenLayers(ws)) if (is(el, ws, selector, checked)) items.push({ el, ws })
+      // Text with no kind (or 'any') means the text layers, not every container they sit in.
+      const wordsOnly = checked.text !== undefined && (selector === undefined || selector === 'any')
+      for (const el of screenLayers(ws)) if ((!wordsOnly || ownText(el) !== null) && is(el, ws, selector, checked)) items.push({ el, ws })
     }
   }
   const collection = new Collection(design, home, items, null, { label: label(selector, filters), searched, selector, filters: checked })
@@ -1158,13 +1160,11 @@ function dollar(design: Design, home: Workspace): Query {
     outline: (options: { depth?: number } = {}) => text(outlineCommand(home, undefined, { depth: options.depth })),
     map: () => text(mapCommand(home)),
     context: (request: string, options: { target?: string; allScreens?: boolean } = {}) => text(contextCommand(home, request, options)),
-    tokens: (filter?: string, options: { type?: string } = {}) => text(tokensCommand(home, filter, { type: options.type })),
+    // Design-wide: every screen and the library.
+    tokens: (filter?: string, options: { type?: string } = {}) => text(tokensAcross(home, filter, { type: options.type })),
     styles: (filter?: string) => text(stylesCommand(home, filter)),
-    components: (filter?: string) => text(componentsCommand(home, filter)),
-    refs: (name: string) => {
-      if (design.names.length === 1) return text(refsCommand(home, name))
-      return design.names.map((screen) => `${screen}:\n${refsCommand(design.screen(screen), name).map((line) => `  ${line}`).join('\n')}`).join('\n')
-    },
+    components: (filter?: string) => text(componentsAcross(home, filter)),
+    refs: (name: string) => text(refsAcross(home, name)),
     hardcoded: () => text(hardcodedCommand(home)),
     token: (name: string, value: string | number | Record<string, string>) => designWide('token', () => {
       if (value !== null && typeof value === 'object') return runOp(home, { op: 'token', name, modes: value })
