@@ -31,6 +31,7 @@ import { similar, type SimilarOptions, type SimilarResult } from '../analyze/sim
 import { values, type ValuesPart, type ValuesResult } from '../analyze/values'
 import { flows, landmarks, type FlowsResult, type ScreenLandmarks } from '../analyze/flows'
 import { designMap } from '../analyze/map'
+import { resolve as resolveNeeds, type ResolveResult } from '../analyze/resolve'
 
 // ── Types ──
 
@@ -135,6 +136,8 @@ export interface Query {
   landmarks(): { covered: number; total: number; screens: ScreenLandmarks[] }
   /** Top-level screens vs deeper steps, and what doesn't fit. */
   flows(): FlowsResult
+  /** What the UI needs, mapped to the design's components: matched, possible, or missing (with the role to build it with). */
+  resolve(needs: string[] | string): ResolveResult
   /** A component (or a set, or one variant) by id or name, wherever it's declared: edit its body like any layers. */
   component(id: string): Collection
   /** Moves a component, token or style from the screens into the library, with what it uses. */
@@ -1355,6 +1358,7 @@ function dollar(design: Design, home: Workspace): Query {
     values: (options: { only?: ValuesPart[] } = {}) => values(home, options),
     landmarks: () => landmarks(home),
     flows: () => flows(home),
+    resolve: (needs: string[] | string) => resolveNeeds(home, Array.isArray(needs) ? needs : needs.split(',')),
     token: (name: string, value: string | number | Record<string, string>) => designWide('token', () => {
       if (value !== null && typeof value === 'object') return runOp(home, { op: 'token', name, modes: value })
       return runOp(home, { op: 'token', name, value: String(value) })

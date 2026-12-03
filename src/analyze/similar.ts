@@ -135,12 +135,12 @@ function hash(text: string): string {
   return (h >>> 0).toString(16).padStart(8, '0').slice(0, 4)
 }
 
-function layerChildren(el: Element): Element[] {
+export function layerChildren(el: Element): Element[] {
   return Array.from(el.children).filter((child) => !NON_LAYER.has(child.tagName))
 }
 
 /** The shape: tag, role, an instance's component, and the children's shapes in order. */
-function fingerprint(el: Element, memo: Map<Element, string>): string {
+export function fingerprint(el: Element, memo: Map<Element, string>): string {
   const known = memo.get(el)
   if (known !== undefined) return known
   const own = [el.tagName, el.getAttribute('role') ?? '', el.tagName === 'instance' ? el.getAttribute('component') ?? '' : ''].join(':')
@@ -150,12 +150,12 @@ function fingerprint(el: Element, memo: Map<Element, string>): string {
 }
 
 /** The layers of a subtree in a fixed order, so copies line up place by place. */
-function nodes(el: Element): Element[] {
+export function nodes(el: Element): Element[] {
   return [el, ...layerChildren(el).flatMap(nodes)]
 }
 
 /** Each layer of a subtree as depth, tag and role: what alignment compares (instances align whatever their component). */
-function signatures(el: Element): string[] {
+export function signatures(el: Element): string[] {
   const out: string[] = []
   const walk = (node: Element, depth: number) => {
     out.push(`${depth}:${node.tagName}:${node.getAttribute('role') ?? ''}`)
@@ -186,7 +186,7 @@ function lcs(a: string[], b: string[]): Array<[number, number]> {
 }
 
 /** How much of two subtrees lines up, 0–1. */
-function likeness(a: string[], b: string[]): number {
+export function likeness(a: string[], b: string[]): number {
   return (2 * lcs(a, b).length) / (a.length + b.length)
 }
 

@@ -8,7 +8,8 @@ import { handleOf, layoutRoot, type Workspace } from '../query/doc'
 import { allTokens, componentElements, styleElements } from '../query/read'
 import { screensOf } from '../query/design'
 import { flows } from './flows'
-import { similar } from './similar'
+import { fingerprint, layerChildren, likeness, nodes, signatures, similar } from './similar'
+import { isDeclaration } from '../query/doc'
 
 export type AuditCategory = 'values' | 'drift' | 'a11y' | 'nav' | 'repeats' | 'tokens' | 'components'
 export const AUDIT_CATEGORIES: readonly AuditCategory[] = ['values', 'drift', 'a11y', 'nav', 'repeats', 'tokens', 'components']
@@ -45,6 +46,8 @@ export interface AuditOptions {
   only?: AuditCategory[]
   /** A raw value is reported once it's used this often. Default 1. */
   minUses?: number
+  /** Only findings on these screens (a one-screen adherence check); the rest of the design still informs them. */
+  screens?: string[]
 }
 
 // ── Helpers ──
@@ -396,6 +399,69 @@ function navigation(ws: Workspace): Finding[] {
   }))
 }
 
+const CONTAINER_TAGS = new Set(['col', 'row', 'stack', 'frame', 'grid', 'group'])
+
+/**
+ * Layers built like an existing component instead of using it: exactly, or
+ * with 85%+ of their layers lining up. One finding per component, with the
+ * copies; an exact copy can be swapped onto it as it is.
+ */
+function lookAlikes(screens: Workspace[]): Finding[] {
+  const memo = new Map<Element, string>()
+  const library = screens[0]?.library?.doc
+  const bodies: Array<{ id: string; shape: string; sigs: string[]; root: string }> = []
+  for (const doc of [...screens.map((ws) => ws.doc), ...(library ? [library] : [])]) {
+    for (const component of componentElements(doc)) {
+      // A set's bodies are its variants'.
+      const holders = component.tagName === 'component-set' ? Array.from(component.children).filter((child) => child.tagName === 'variant') : [component]
+      for (const holder of holders) {
+        const body = layerChildren(holder).find((child) => child.tagName !== 'variant')
+        if (!body) continue
+        bodies.push({ id: holder.getAttribute('id') ?? '', shape: fingerprint(body, memo), sigs: signatures(body), root: `${body.tagName}:${body.getAttribute('role') ?? ''}` })
+      }
+    }
+  }
+  if (!bodies.length) return []
+  const byComponent = new Map<string, Array<AuditUse & { match: number }>>()
+  for (const ws of screens) {
+    const root = layoutRoot(ws.doc)
+    if (!root) continue
+    const matched: Element[] = []
+    for (const el of Array.from(root.getElementsByTagName('*'))) {
+      if (!CONTAINER_TAGS.has(el.tagName) || isDeclaration(el) || el.closest('instance') || nodes(el).length < 3) continue
+      if (matched.some((outer) => outer.contains(el))) continue
+      const shape = fingerprint(el, memo)
+      const sigs = signatures(el)
+      const rootKey = `${el.tagName}:${el.getAttribute('role') ?? ''}`
+      let best: { id: string; match: number } | null = null
+      for (const body of bodies) {
+        if (body.shape === shape) {
+          best = { id: body.id, match: 1 }
+          break
+        }
+        if (body.root !== rootKey || sigs.length < body.sigs.length * 0.85 || sigs.length > body.sigs.length / 0.85) continue
+        const match = likeness(sigs, body.sigs)
+        if (match >= 0.85 && (!best || match > best.match)) best = { id: body.id, match }
+      }
+      if (!best) continue
+      matched.push(el)
+      byComponent.set(best.id, [...(byComponent.get(best.id) ?? []), { screen: ws.name, handle: handleOf(el), match: best.match }])
+    }
+  }
+  return [...byComponent].map(([id, uses]) => {
+    const exact = uses.filter((use) => use.match === 1)
+    const lowest = Math.round(Math.min(...uses.map((use) => use.match)) * 100)
+    return finding('components', `lookalike:${id}`, {
+      level: 'warn',
+      title: `${uses.length} hand-built cop${uses.length === 1 ? 'y' : 'ies'} of component ${id}${exact.length === uses.length ? '' : ` (${exact.length} exact, the rest ${lowest}%+ alike)`}`,
+      uses: uses.map(({ screen, handle }) => ({ screen, handle })),
+      fix: exact.length
+        ? `gui swap ${exact.length === 1 && screens.length > 1 ? `--screen ${exact[0].screen} ` : ''}${exact.map((use) => use.handle).join(',')} --component ${id}${exact.length < uses.length ? '; the near ones need their extra or missing layers matched first' : ''}`
+        : `place <instance component="${id}" …> instead (gui prop ${id} lists its props)`,
+    })
+  })
+}
+
 // ── The audit ──
 
 const RANK = { error: 0, warn: 1, info: 2 }
@@ -409,7 +475,7 @@ export function audit(ws: Workspace, options: AuditOptions = {}): AuditResult {
   const screens = screensOf(ws)
   const want = (category: AuditCategory) => !options.only || options.only.includes(category)
   const findings = [
-    ...(want('components') ? undeclaredComponents(screens) : []),
+    ...(want('components') ? [...undeclaredComponents(screens), ...lookAlikes(screens)] : []),
     ...(want('a11y') ? accessibility(screens) : []),
     ...(want('nav') ? navigation(ws) : []),
     ...(want('repeats') ? repeats(ws) : []),
@@ -417,9 +483,17 @@ export function audit(ws: Workspace, options: AuditOptions = {}): AuditResult {
     ...(want('values') ? rawColours(screens, options.minUses ?? 1) : []),
     ...(want('tokens') ? deadTokens(screens) : []),
   ].sort((a, b) => RANK[a.level] - RANK[b.level] || reach(b) - reach(a))
+  // One screen's adherence: only what's on it (each finding narrowed to its uses there).
+  const only = options.screens
+  const scoped = only
+    ? findings.flatMap((item) => {
+      const uses = item.uses.filter((use) => only.includes(use.screen))
+      return uses.length ? [{ ...item, uses, screens: [...new Set(uses.map((use) => use.screen))] }] : []
+    })
+    : findings
   const counts: AuditResult['counts'] = {}
-  for (const item of findings) counts[item.category] = (counts[item.category] ?? 0) + 1
-  return { covered: screens.length, total: screens.length, findings, counts }
+  for (const item of scoped) counts[item.category] = (counts[item.category] ?? 0) + 1
+  return { covered: only ? only.length : screens.length, total: screens.length, findings: scoped, counts }
 }
 
 /** The audit as lines for an agent: one finding per line, where and the fix under it, then the coverage line. */

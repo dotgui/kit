@@ -26,3 +26,4 @@ export { similar, similarText, type SimilarAxis, type SimilarBoolean, type Simil
 export { values, valuesText, type ColourRole, type ColourUse, type SpacingUse, type TypeUse, type ValuesPart, type ValuesResult } from './values'
 export { flows, flowsText, landmarks, landmarksText, screenLandmarks, type Evidence, type FlowScreen, type FlowsResult, type Landmark, type LandmarkKind, type ScreenLandmarks } from './flows'
 export { designMap } from './map'
+export { resolve, resolveText, type Resolution, type ResolveCandidate, type ResolveResult } from './resolve'
