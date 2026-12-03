@@ -58,3 +58,14 @@ describe('lint reads spec 0.4.4', () => {
     expect(messages(xml)).toContainEqual(expect.stringContaining('Use type="image"'))
   })
 })
+
+describe('board position (RFC-0058)', () => {
+  test('root with only x is an error; both or neither is fine; nested x is not the root', () => {
+    const half = lintMarkup('<gui version="0.4.4"><col x="10" w="390"><text value="Hello there" /></col></gui>')
+    expect(half.errors.some((i) => i.message.startsWith('board-half-position'))).toBe(true)
+    const both = lintMarkup('<gui version="0.4.4"><col x="10" y="0" w="390"><text value="Hello there" /></col></gui>')
+    expect(both.issues.some((i) => i.message.startsWith('board-half-position'))).toBe(false)
+    const nested = lintMarkup('<gui version="0.4.4"><frame w="390" h="400"><text x="10" value="Hello there" /></frame></gui>')
+    expect(nested.issues.some((i) => i.message.startsWith('board-half-position'))).toBe(false)
+  })
+})

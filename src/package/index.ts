@@ -27,6 +27,8 @@ import { parseTree, validate, type ValidationError, type ValidationResult } from
 import { LIBRARY_DIRECTORY, LIBRARY_NAME, checkComponentIdsAcross, flattenWith, joinLibraryFiles, libraryErrors, validateInPackage } from './library'
 
 export { LIBRARY_DIRECTORY, LIBRARY_NAME } from './library'
+export { BOARD_GAP, boardPosition, resolveBoard, withBoardPosition, withoutBoardPosition } from './board'
+export type { BoardPosition, BoardScreen, BoardBox, BoardIssue, ResolvedBoard } from './board'
 
 const GUIX_NAME = 'design.guix'
 const PREVIEW_NAME = 'preview.webp'

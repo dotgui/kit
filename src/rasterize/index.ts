@@ -5,13 +5,15 @@
  *   previewImage(pkg)            preview.webp bytes: lossy, size-capped (or a reason)
  *   renderPreview(pkg)           the packing helper → preview.webp, with a
  *                                placeholder + console warning when it fails
+ *   layoutBoard(pkg)             each screen's box on the package's board (RFC-0058)
+ *   lintBoard(pkg)               the board checks: half positions, overlap, library
  *
  * Draws with `@dotgui/render` — the Rust renderer compiled to WebAssembly — so
  * no browser is involved: installed fonts are read from disk, Google fonts and
  * remote images are fetched, and the result is the same pixels on every
  * machine (core GOVERNANCE, *One renderer*).
  */
-import { pack, type GuiPackage } from '../package'
+import { boardPosition, getDocument, listDocuments, pack, resolveBoard, type BoardScreen, type GuiPackage, type ResolvedBoard } from '../package'
 
 /**
  * Accepted for compatibility with the headless-browser rasterizer this
@@ -202,4 +204,72 @@ export async function renderPreview(pkg: GuiPackage, opts: PreviewOptions = {}):
   if (image) return { webp: image, placeholder: false }
   if (!opts.silent) console.warn(`⚠  dotgui: ${ADVICE[reason!]}${error ? `\n     ${error}` : ''}`)
   return { webp: PLACEHOLDER_WEBP, placeholder: true, reason }
+}
+
+// ── The board (RFC-0058) ─────────────────────────────────────────────────────
+
+/** A screen's size as the renderer draws it, at scale 1. Null when it can't be drawn. */
+async function screenSize(pkg: GuiPackage, name: string, opts: { mode?: Record<string, string>; network?: boolean }): Promise<{ w: number; h: number } | null> {
+  const screenshot = await renderer()
+  if (!screenshot) return null
+  try {
+    // A small, cheap draw: only its size is wanted, which the renderer reports at scale 1.
+    const shot = await screenshot(pkg.standalone ? pkg.xml : pack(pkg), { format: 'png', scale: 0.1, page: pkg.standalone ? undefined : name, mode: opts.mode, network: opts.network ?? false })
+    return { w: shot.width, h: shot.height }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The package's board (RFC-0058): every document's box, in filename order,
+ * laid out the way every consumer lays it out — each screen measured by the
+ * renderer, then `resolveBoard`. A package with one document has no board: its
+ * position is ignored. Null when the renderer can't be loaded.
+ */
+export async function layoutBoard(pkg: GuiPackage, opts: { mode?: Record<string, string>; network?: boolean } = {}): Promise<ResolvedBoard | null> {
+  if (!(await renderer())) return null
+  const names = listDocuments(pkg)
+  const screens: BoardScreen[] = []
+  for (const name of names) {
+    const xml = getDocument(pkg, name) ?? ''
+    const size = (await screenSize(pkg, name, opts)) ?? { w: 0, h: 0 }
+    screens.push({ name, position: names.length > 1 ? boardPosition(xml) : { kind: 'unplaced' }, ...size })
+  }
+  return resolveBoard(screens)
+}
+
+/** A board problem, as lint reports it. */
+export interface BoardLintIssue {
+  level: 'error' | 'warn'
+  /** The file it is in. */
+  file: string
+  code: 'board-half-position' | 'board-overlap' | 'board-position-on-library'
+  message: string
+}
+
+/**
+ * The package-level board checks (RFC-0058 §4, §5, §8): half positions and
+ * overlapping screens (errors, against the later document), and a position on
+ * the library (a warning: the library is not on the board). Overlap needs each
+ * screen's rendered size, so this draws every document; when the renderer
+ * can't be loaded, only the checks that need no layout run.
+ */
+export async function lintBoard(pkg: GuiPackage, opts: { mode?: Record<string, string>; network?: boolean } = {}): Promise<BoardLintIssue[]> {
+  const issues: BoardLintIssue[] = []
+  const library: Record<string, string> = { ...(pkg.libraryFiles ?? {}) }
+  if (pkg.library !== undefined) library['library.guix'] = pkg.library
+  for (const [file, xml] of Object.entries(library).sort()) {
+    if (boardPosition(xml).kind !== 'unplaced') {
+      issues.push({ level: 'warn', file, code: 'board-position-on-library', message: `${file}: the library is not on the board, so x/y on its root means nothing. Remove it.` })
+    }
+  }
+  const names = listDocuments(pkg)
+  if (names.length < 2) return issues
+  const board = await layoutBoard(pkg, opts)
+  const found = board
+    ? board.issues
+    : resolveBoard(names.map((name) => ({ name, position: boardPosition(getDocument(pkg, name) ?? ''), w: 0, h: 0 }))).issues.filter((i) => i.code === 'board-half-position')
+  for (const issue of found) issues.push({ level: 'error', file: issue.name, code: issue.code, message: issue.message })
+  return issues
 }

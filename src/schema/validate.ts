@@ -1,6 +1,6 @@
 /**
  * dotgui-core — Validator
- * Reads documents up to spec 0.4.4 (see SUPPORTED_VERSION).
+ * Reads documents up to spec 0.4.5 (see SUPPORTED_VERSION).
  *
  * Validates a .guix markup string against the dotgui spec.
  * Goes beyond structural checks — resolves token refs, asset refs,
@@ -305,8 +305,8 @@ function isNumeric(value: string): boolean {
  * checked against rules this kit does not know. The kit's own version shares
  * the spec's chapter and counts its own patch.
  */
-export const SUPPORTED_VERSION = '0.4.4'
-const SUPPORTED: [number, number, number] = [0, 4, 4]
+export const SUPPORTED_VERSION = '0.4.5'
+const SUPPORTED: [number, number, number] = [0, 4, 5]
 
 /** RFC-0036's recommended platform values. Others are allowed, and warned on. */
 export const RECOMMENDED_PLATFORMS = new Set(['ios', 'android', 'web', 'desktop', 'tv', 'watch'])

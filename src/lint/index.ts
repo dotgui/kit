@@ -199,6 +199,11 @@ export function lintMarkup(xml: string, options: LintOptions = {}): LintResult {
       if (!grounded) push('error', `${lbl} is bottom-anchored (b=/y="auto") but no ancestor has a height to anchor to, so it renders at the TOP and overlaps content. A floating bottom bar needs a fixed-size <frame w h> root (or a sized ancestor), not a hugging <col>.`, tag)
     }
 
+    // 3e. Board position (RFC-0058): the root layout node takes both x and y, or neither.
+    if (LAYOUT_CONTAINERS.has(tag) && parents.get(el) === root && el.hasAttribute('x') !== el.hasAttribute('y')) {
+      push('error', `board-half-position: ${lbl} is the screen's root and has only ${el.hasAttribute('x') ? 'x' : 'y'}. A board position needs both x and y (or neither, to be auto-arranged); renderers treat it as unplaced.`, tag)
+    }
+
     // 4. Text node shape.
     if (tag === 'text') {
       const hasValue = el.hasAttribute('value')
