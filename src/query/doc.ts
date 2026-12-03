@@ -147,10 +147,11 @@ export function screenName(markup: string): string {
 
 /** A screen by file name, or by part of its file or screen name ("cart"). `current` is left out of the search. */
 export function findScreen(store: DesignSource, current: string | null, query: string): string {
-  const files = store.screens().filter((name) => name !== current)
   const wanted = query.toLowerCase().replace(/^screens\//, '')
-  const exact = files.find((file) => file.toLowerCase() === wanted || file.toLowerCase() === `${wanted}.guix`)
+  // Any screen by its exact file name, the open one included.
+  const exact = store.screens().find((file) => file.toLowerCase() === wanted || file.toLowerCase() === `${wanted}.guix`)
   if (exact) return exact
+  const files = store.screens().filter((name) => name !== current)
   const matches = files.filter((file) => file.toLowerCase().includes(wanted) || screenName(store.markupOf(file)).toLowerCase().includes(wanted))
   if (matches.length === 1) return matches[0]
   if (!files.length) fail('no other screens in this design')

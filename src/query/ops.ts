@@ -8,14 +8,16 @@ import { addToken, declareModes, renameToken, setTokenValue, TOKEN_NAME } from '
 import { renamePaintStyle, renameTextStyle } from '../edit/styles'
 import { cmd, declarationBlocks, fail, handleOf, isDeclaration, layoutRoot, parseFragment, resolve, type Workspace } from './doc'
 import { allTokens } from './read'
+import { screensOf } from './design'
 import { componentize } from './componentize'
+import { checkPlaced } from './components'
 
 export type Op =
   | { op: 'set'; target: string; attrs: Record<string, string | null> }
   | { op: 'text'; target: string; value: string }
   | { op: 'replace'; target: string; markup: string }
   | { op: 'insert'; parent?: string; at?: number; after?: string; before?: string; markup: string }
-  | { op: 'delete'; targets: string[] }
+  | { op: 'delete'; targets: string[]; force?: boolean }
   | { op: 'move'; target: string; parent: string; at?: number }
   | { op: 'wrap'; targets: string[]; in?: WrapTag }
   | { op: 'unwrap'; target: string }
@@ -62,6 +64,50 @@ function screenDeclares(ws: Workspace, selector: string): Element | null {
   return ws.doc.documentElement.querySelector(selector)
 }
 
+const DECLARED_TOKEN = new Set(['color', 'number', 'string'])
+const DECLARED_STYLE = new Set(['text-style', 'fill-style', 'effect-style'])
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')
+}
+
+/** For a token, component or style declaration: how often the design uses it. Null for anything else, or unused. */
+function usesOf(ws: Workspace, el: Element): { what: string; name: string; count: number; screens: number } | null {
+  if (!isDeclaration(el)) return null
+  const block = el.parentElement?.tagName
+  let what: string
+  let name: string
+  let matches: (node: Element) => number
+  if (block === 'tokens' && DECLARED_TOKEN.has(el.tagName)) {
+    name = el.getAttribute('name') ?? ''
+    what = `$${name}`
+    const pattern = new RegExp(`\\$${escapeRegExp(name)}(?![A-Za-z0-9_-])`)
+    matches = (node) => Array.from(node.attributes).filter((attr) => pattern.test(attr.value)).length
+  } else if (block === 'components' && (el.tagName === 'component' || el.tagName === 'component-set')) {
+    name = el.getAttribute('id') ?? ''
+    what = `component ${name}`
+    const ids = new Set([name, ...Array.from(el.children).filter((child) => child.tagName === 'variant').map((variant) => variant.getAttribute('id') ?? '')])
+    matches = (node) => (node.tagName === 'instance' && ids.has(node.getAttribute('component') ?? '') ? 1 : 0)
+  } else if (block === 'styles' && DECLARED_STYLE.has(el.tagName)) {
+    name = el.getAttribute('name') ?? ''
+    what = `${el.tagName} "${name}"`
+    const tag = el.tagName
+    matches = (node) => (node.getAttribute(tag) === name ? 1 : 0)
+  } else {
+    return null
+  }
+  let count = 0
+  let screens = 0
+  for (const screen of screensOf(ws)) {
+    const here = Array.from(screen.doc.getElementsByTagName('*'))
+      .filter((node) => node !== el && !el.contains(node))
+      .reduce((sum, node) => sum + matches(node), 0)
+    if (here) screens += 1
+    count += here
+  }
+  return count ? { what, name, count, screens } : null
+}
+
 export function runOp(ws: Workspace, op: Op): string {
   const doc = ws.doc
   switch (op.op) {
@@ -98,12 +144,12 @@ export function runOp(ws: Workspace, op: Op): string {
     }
     case 'replace': {
       const el = layer(ws, op.target)
-      const elements = parseFragment(doc, op.markup)
+      const elements = checkPlaced(ws, parseFragment(doc, op.markup))
       el.replaceWith(...elements)
       return `replaced ${op.target} → ${handles(elements)}`
     }
     case 'insert': {
-      const elements = parseFragment(doc, op.markup)
+      const elements = checkPlaced(ws, parseFragment(doc, op.markup))
       let parent: Element
       let index: number
       if (op.after || op.before) {
@@ -119,6 +165,13 @@ export function runOp(ws: Workspace, op: Op): string {
     }
     case 'delete': {
       const found = op.targets.flatMap((target) => targets(ws, target))
+      // A token, component or style still in use stays, unless forced: deleting it breaks every use.
+      if (!op.force) {
+        for (const el of found) {
+          const uses = usesOf(ws, el)
+          if (uses) fail(`${uses.what} is used ${uses.count} time${uses.count === 1 ? '' : 's'} on ${uses.screens} screen${uses.screens === 1 ? '' : 's'} (${cmd()} refs ${uses.name}); change those first, or --force`)
+        }
+      }
       const labels = found.map((el) => handleOf(el))
       removeAt(doc, found.map(pathOf))
       return `deleted ${labels.join(', ')} (later siblings' handles shifted)`

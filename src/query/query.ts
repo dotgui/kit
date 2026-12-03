@@ -16,12 +16,22 @@ import {
   layoutRoot, openWorkspace, parse, parseFragment, resolve, compactMarkup, type DesignSource, type Workspace,
 } from './doc'
 import {
-  allTokens, componentsCommand, hardcodedCommand, inspectCommand, mapCommand, outlineCommand, refsCommand,
-  screensCommand, stylesCommand, tokensCommand,
+  allTokens, hardcodedCommand, inspectCommand, mapCommand, outlineCommand, screensCommand, stylesCommand,
 } from './read'
 import { contextCommand } from './context'
+import { componentsAcross, refsAcross, tokensAcross } from './design'
 import { runOp } from './ops'
+import { componentize, type ComponentizeDetails } from './componentize'
+import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
+import { addIcons, autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext, type IconSource } from './system'
+import { addProp, checkPlaced, declaredComponent, makeVariants, propOwner, propsOf, removeProp, renameProp, switchVariant, type PropInfo, type PropType, type VariantLooks } from './components'
+import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
+import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
+import { values, type ValuesPart, type ValuesResult } from '../analyze/values'
+import { flows, landmarks, type FlowsResult, type ScreenLandmarks } from '../analyze/flows'
+import { designMap } from '../analyze/map'
+import { resolve as resolveNeeds, type ResolveResult } from '../analyze/resolve'
 
 // ── Types ──
 
@@ -58,11 +68,13 @@ export interface Filters {
   stroke?: Pattern
   role?: Pattern
   has?: Selector | [Selector | undefined, Filters?]
+  /** Where to look: a screen name, 'all', or a handle (inside that layer). The same as `screen`. */
+  within?: string
   screen?: string
   where?: (el: Element) => boolean
 }
 
-const FILTERS = ['name', 'text', 'of', 'props', 'uses', 'fill', 'stroke', 'role', 'has', 'screen', 'where']
+const FILTERS = ['name', 'text', 'of', 'props', 'uses', 'fill', 'stroke', 'role', 'has', 'within', 'screen', 'where']
 
 /** A layer's attribute value for `.set`: a function gets the old value and the layer's place in the selection. */
 export type AttrValue = string | number | null | undefined | ((old: string | null, index: number) => string | number | null | undefined)
@@ -80,6 +92,8 @@ export interface LayerInfo {
 /** A lint issue a pending change adds, with the screen it's on. */
 export interface QueryIssue extends LintIssue {
   screen: string
+  /** The same problem was already there: a change copied it (a variant of a body that had it). */
+  repeat?: boolean
 }
 
 export interface SaveResult {
@@ -104,13 +118,34 @@ export interface Query {
   screen(name: string): Query
   screens(): string
   outline(options?: { depth?: number }): string
-  map(): string
+  /** This screen at a glance; `{ design: true }`: the whole design in about 60 lines. */
+  map(options?: { design?: boolean }): string
   context(request: string, options?: { target?: string; allScreens?: boolean }): string
   tokens(filter?: string, options?: { type?: string }): string
   styles(filter?: string): string
   components(filter?: string): string
   refs(name: string): string
   hardcoded(): string
+  /** Every screen: raw values, drift, accessibility, unused tokens, components a screen can't see (@dotgui/kit/analyze). */
+  audit(options?: AuditOptions): AuditResult
+  /** Layers built the same way on every screen, with the component each group would become. */
+  similar(options?: SimilarOptions): SimilarResult
+  /** Every colour, type setting and spacing value on every screen, by how it's used. */
+  values(options?: { only?: ValuesPart[] }): ValuesResult
+  /** Per screen: status bar, header, back, tab bar, main action, sheet. */
+  landmarks(): { covered: number; total: number; screens: ScreenLandmarks[] }
+  /** Top-level screens vs deeper steps, and what doesn't fit. */
+  flows(): FlowsResult
+  /** What the UI needs, mapped to the design's components: matched, possible, or missing (with the role to build it with). */
+  resolve(needs: string[] | string): ResolveResult
+  /** A component (or a set, or one variant) by id or name, wherever it's declared: edit its body like any layers. */
+  component(id: string): Collection
+  /** Icon components in the library from SVG assets: masked frames whose colour is a token and a prop. */
+  addIcons(icons: IconSource[], options?: { color?: string; size?: number }): Query
+  /** Moves a component, token or style from the screens into the library, with what it uses. */
+  promote(name: string): Query
+  /** Every raw colour a visible token already has becomes the token; `near` takes close ones too. */
+  autoTokenize(options?: { near?: number }): Query
   token(name: string, value: string | number | Record<string, string>): Query
   rename(from: string, to: string): Query
   tokenize(value: string, name: string): Query
@@ -174,6 +209,39 @@ class Design {
     return ws
   }
 
+  private libraryScreen: Workspace | null = null
+
+  /** The library as a workspace, so its component bodies can be selected and edited like a screen's layers. */
+  libraryWorkspace(): Workspace | null {
+    if (!this.library) return null
+    this.libraryScreen ??= { store: this.store, name: 'library', markup: this.library.markup, doc: this.library.doc, library: null }
+    this.libraryScreen.doc = this.library.doc
+    this.libraryScreen.markup = this.library.markup
+    return this.libraryScreen
+  }
+
+  /** The library; with `create`, an empty one for a design that has none (written on save). */
+  libraryFor(create: boolean): Workspace['library'] {
+    if (!this.library && create) {
+      this.library = emptyLibrary()
+      this.libraryChanged = true
+      for (const ws of this.opened.values()) ws.library = this.library
+    }
+    return this.library
+  }
+
+  /** What the design-system edits (promote, swap, tokenize) work through. */
+  context(): EditContext {
+    return {
+      screens: () => this.names.map((name) => this.screen(name)),
+      library: (create) => this.libraryFor(create),
+      touch: (ws) => this.touch(ws),
+      touchLibrary: () => {
+        this.libraryChanged = true
+      },
+    }
+  }
+
   /** The screen name a query (exact, or part of a file or screen name) means. */
   find(query: string): string {
     if (this.names.includes(query)) return query
@@ -183,7 +251,7 @@ class Design {
   /** The screen an element is on. */
   owner(el: Element): Workspace {
     for (const ws of this.opened.values()) if (el.ownerDocument === ws.doc) return ws
-    if (this.library && el.ownerDocument === this.library.doc) fail('that layer is in the library, which is read-only')
+    if (this.library && el.ownerDocument === this.library.doc) return this.libraryWorkspace()!
     fail('that layer is not in this design')
   }
 
@@ -224,14 +292,15 @@ class Design {
   /** Lint errors the pending changes add: the library on its own, each screen against it. */
   issues(pending = this.pending()): QueryIssue[] {
     const issues: QueryIssue[] = []
-    if (pending.library !== undefined && this.library) {
-      for (const issue of addedIssues(lintMarkup(this.library.markup).issues, lintMarkup(pending.library).issues)) issues.push({ ...issue, screen: 'library' })
+    const added = (was: LintIssue[], now: LintIssue[], screen: string) => {
+      const known = new Set(was.map((issue) => `${issue.level}|${issue.message}`))
+      for (const issue of addedIssues(was, now)) issues.push({ ...issue, screen, ...(known.has(`${issue.level}|${issue.message}`) ? { repeat: true } : {}) })
     }
+    if (pending.library !== undefined && this.library) added(lintMarkup(this.library.markup).issues, lintMarkup(pending.library).issues, 'library')
     const before = this.library?.markup
     const after = pending.library ?? before
     for (const [name, next] of Object.entries(pending.screens)) {
-      const was = this.screen(name).markup
-      for (const issue of addedIssues(lintMarkup(was, { library: before }).issues, lintMarkup(next, { library: after }).issues)) issues.push({ ...issue, screen: name })
+      added(lintMarkup(this.screen(name).markup, { library: before }).issues, lintMarkup(next, { library: after }).issues, name)
     }
     return issues
   }
@@ -242,7 +311,8 @@ class Design {
       const errors = this.issues(pending).filter((issue) => issue.level === 'error')
       if (errors.length) {
         const list = errors.slice(0, 6).map((issue) => `  ${this.names.length > 1 ? `${issue.screen}: ` : ''}${issue.where ? `${issue.where}: ` : ''}${issue.message}`).join('\n')
-        fail(`not saved: the changes add ${errors.length} lint error${errors.length === 1 ? '' : 's'}\n${list}${errors.length > 6 ? `\n  +${errors.length - 6} more` : ''}`)
+        const repeats = errors.some((issue) => issue.repeat)
+        fail(`not saved: the changes add ${errors.length} lint error${errors.length === 1 ? '' : 's'}\n${list}${errors.length > 6 ? `\n  +${errors.length - 6} more` : ''}${repeats ? '\n  these repeat errors the original already had: fix them in the original first, then try again' : ''}`)
       }
     }
     const result: SaveResult = { screens: pending.screens, log: [...this.lines], warnings: [...this.warned] }
@@ -279,7 +349,15 @@ class Design {
       if (!ws) continue
       ws.doc = parse(ws.markup) ?? fail(`${name} no longer parses`)
     }
-    if (this.libraryChanged && this.library) this.library.doc = parse(this.library.markup) ?? fail('the library no longer parses')
+    if (this.libraryChanged && this.library) {
+      if (this.library.markup === '') {
+        // A library made by this script's changes: gone with them.
+        this.library = null
+        for (const ws of this.opened.values()) ws.library = null
+      } else {
+        this.library.doc = parse(this.library.markup) ?? fail('the library no longer parses')
+      }
+    }
     this.touched.clear()
     this.libraryChanged = false
     this.lines.length = 0
@@ -288,6 +366,11 @@ class Design {
 
   /** Marks a screen changed; a token op that reached the library marks it too. */
   touch(ws: Workspace): void {
+    // An edit in the library (a component body there) changes the library, not a screen.
+    if (ws === this.libraryScreen) {
+      this.libraryChanged = true
+      return
+    }
     this.touched.add(ws.name)
     if (ws.libraryChanged) {
       this.libraryChanged = true
@@ -484,6 +567,8 @@ export class Collection {
     private readonly home: Workspace,
     private readonly items: Item[],
     private readonly previous: Collection | null,
+    /** @internal How the selection was made, for saying what was there when it matched nothing. */
+    private readonly origin: Origin = { label: '$(…)', searched: [] },
   ) {}
 
   // ── Moving around ──
@@ -491,7 +576,7 @@ export class Collection {
   private derive(items: Item[]): Collection {
     const seen = new Set<Element>()
     const unique = items.filter(({ el }) => (seen.has(el) ? false : (seen.add(el), true)))
-    return new Collection(this.design, this.home, unique, this)
+    return new Collection(this.design, this.home, unique, this, { label: `${this.origin.label}…`, searched: this.origin.searched })
   }
 
   /** Matching layers inside these (not these themselves). */
@@ -722,6 +807,9 @@ export class Collection {
     const entries = Object.entries(attrs ?? {})
     if (!entries.length) fail('.set() needs attributes: .set({ radius: 12 })')
     this.change('set', () => {
+      for (const { el, ws } of this.items) {
+        for (const [key, raw] of entries) if (raw !== null && raw !== undefined && raw !== '') checkAttribute(this.design, el, ws, el.tagName === 'text' && key === 'color' ? 'fill' : key)
+      }
       let changed = false
       this.items.forEach(({ el }, index) => {
         for (const [key, raw] of entries) {
@@ -808,7 +896,7 @@ export class Collection {
       const lines: string[] = []
       for (const { el, ws } of this.items) {
         const before = this.where({ el, ws })
-        const elements = parseFragment(ws.doc, markup)
+        const elements = checkPlaced(ws, parseFragment(ws.doc, markup))
         el.replaceWith(...elements)
         made.push(...elements.map((one) => ({ el: one, ws })))
         lines.push(`${before} → ${elements.map((one) => handleOf(one)).join(', ')}`)
@@ -871,37 +959,158 @@ export class Collection {
     return this
   }
 
-  /** The first layer becomes a component, and the rest its instances; returns the instances. */
+  /**
+   * The first layer becomes a component, and the rest its instances; returns
+   * the instances. Copies on other screens too: the component then goes in the
+   * library, and their copies are swapped onto it.
+   */
   componentize(name: string): Collection {
     if (!name) fail(".componentize() needs a name: .componentize('Card')")
     const made: Item[] = []
     this.change('componentize', () => {
       if (!this.items.length) return null
       const { el: model, ws } = this.items[0]
-      if (this.items.some((item) => item.ws !== ws)) fail('.componentize() needs layers on one screen')
-      const line = runOp(ws, { op: 'componentize', target: handleOf(model), name, also: this.items.slice(1).map(({ el }) => handleOf(el)) })
-      const id = model.closest('component')?.getAttribute('id')
-      const root = layoutRoot(ws.doc)
-      if (id && root) for (const instance of [root, ...layersIn(root)]) if (instance.tagName === 'instance' && instance.getAttribute('component') === id) made.push({ el: instance, ws })
-      return line
+      const here = this.items.filter((item) => item.ws === ws)
+      const elsewhere = this.items.filter((item) => item.ws !== ws)
+      // Copies on other screens shape the component too, so swapping them onto it keeps what they show.
+      const details: ComponentizeDetails = { settled: new Set(), instances: [] }
+      const lines = [componentize(ws.doc, model, here.slice(1).map(({ el }) => el), name, elsewhere.map(({ el }) => el), details)]
+      const component = model.closest('component') ?? fail('the new component went missing')
+      const id = component.getAttribute('id') ?? ''
+      const ctx = this.design.context()
+      // Copies that highlight different items: a variant per item, and each copy shows its own.
+      const highlight = details.highlight
+      const variantFor = (value: string, on: Workspace): Element => {
+        const set = visibleComponent(on, id) ?? fail(`${id} isn't visible on ${on.name}`)
+        if (!highlight) return set
+        return Array.from(set.children).find((child) => child.tagName === 'variant' && child.getAttribute(highlight.axis) === value) ?? fail(`${id} has no ${highlight.axis}=${value}`)
+      }
+      if (highlight) {
+        // Each instance then shows its own item, so not where makeVariants first put it.
+        lines.push(makeVariants(ctx, component, { [highlight.axis]: highlight.values }, highlight.looks).replace(/; \d+ instances? now [\w-]+$/, ''))
+        details.instances.forEach((instance, n) => switchVariant(ws, instance, { [highlight.axis]: highlight.chosen[n] }))
+      }
+      for (const instance of details.instances) made.push({ el: instance, ws })
+      if (elsewhere.length) {
+        // Several screens: the component goes in the library, and their copies become instances of it.
+        lines.push(promote(ctx, id))
+        elsewhere.forEach((item, n) => {
+          const target = variantFor(highlight?.chosen[here.length + n] ?? '', item.ws)
+          const before = this.where(item)
+          const { instance, lost } = swapOnto(item.ws, item.el, target, details.settled)
+          if (lost.length) this.design.warn(`${before}: no prop for ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}; those differences are gone`)
+          made.push({ el: instance, ws: item.ws })
+          this.design.touch(item.ws)
+          lines.push(`swapped ${before} onto ${target.getAttribute('id')}`)
+        })
+      }
+      return lines.join('; ')
     })
     return this.derive(made)
+  }
+
+  /**
+   * Replaces each layer with an instance of a component built the same way,
+   * passing what it shows as props; returns the instances. What the copies
+   * have that no prop carries is lost, and said in the warnings.
+   */
+  swap(componentId: string): Collection {
+    const made: Item[] = []
+    this.change('swap', () => {
+      const lines: string[] = []
+      for (const item of this.items) {
+        const component = visibleComponent(item.ws, componentId)
+        if (!component) {
+          const elsewhere = this.design.context().screens().find((ws) => visibleComponent(ws, componentId))
+          fail(elsewhere ? `${componentId} is declared on ${elsewhere.name} only, which ${item.ws.name} can't see: $.promote('${componentId}') first` : `no component ${componentId}`)
+        }
+        const before = this.where(item)
+        const { instance, lost } = swapOnto(item.ws, item.el, component)
+        if (lost.length) this.design.warn(`${before}: no prop for ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}; those differences are gone`)
+        made.push({ el: instance, ws: item.ws })
+        lines.push(before)
+      }
+      return `swapped ${lines.join(', ')} onto ${componentId}`
+    })
+    return this.derive(made)
+  }
+
+  // ── Components ──
+
+  /** A component's props; with values, sets props on instances by name (unknown names fail with the real ones). */
+  props(): PropInfo[]
+  props(values: Record<string, AttrValue>): Collection
+  props(values?: Record<string, AttrValue>): PropInfo[] | Collection {
+    if (values === undefined) return this.items.length ? propsOf(this.items[0].el) : []
+    for (const { el, ws } of this.items) {
+      if (el.tagName !== 'instance') fail(`.props() sets an instance's props; ${this.where({ el, ws })} is <${el.tagName}> (use .set())`)
+      const component = declaredComponent(ws, el.getAttribute('component') ?? '') ?? fail(`${this.where({ el, ws })}: component ${el.getAttribute('component')} isn't declared where this screen can see it`)
+      const names = propsOf(component).map((prop) => prop.name)
+      for (const key of Object.keys(values)) if (!names.includes(key)) fail(`${el.getAttribute('component')} has no prop "${key}"; it has: ${names.join(', ') || 'none'}`)
+    }
+    return this.set(values)
+  }
+
+  /** Adds a prop to this component, on the layers `target` selects inside it (default: a text's words, an image's source). */
+  addProp(name: string, target: Selector, options: { type?: PropType; bind?: string } = {}): Collection {
+    this.change('addProp', () => {
+      const [{ el, ws }] = this.items
+      const owner = propOwner(el)
+      const inside = typeof target === 'string' ? this.derive([{ el: owner, ws }]).find(target) : select(this.design, this.home, target, undefined, false)
+      const targets = inside.toArray().filter((node) => owner.contains(node))
+      if (!targets.length) fail(`nothing inside ${owner.getAttribute('id')} matches ${typeof target === 'string' ? target : 'that selection'}`)
+      return addProp(this.design.context(), el, name, targets, options)
+    })
+    return this
+  }
+
+  renameProp(from: string, to: string): Collection {
+    this.change('renameProp', () => renameProp(this.design.context(), this.items[0].el, from, to))
+    return this
+  }
+
+  removeProp(name: string): Collection {
+    this.change('removeProp', () => removeProp(this.design.context(), this.items[0].el, name))
+    return this
+  }
+
+  /**
+   * Makes this component a set with a variant per combination of options; looks
+   * apply to the variants with that option: `{ 'state=disabled': { fill: '$grey' } }`.
+   */
+  variants(axes: Record<string, Array<string | number>>, looks: VariantLooks = {}): Collection {
+    this.change('variants', () => makeVariants(this.design.context(), this.items[0].el, Object.fromEntries(Object.entries(axes).map(([axis, list]) => [axis, list.map(String)])), looks))
+    return this
+  }
+
+  /** Switches instances to the variant with these options: `.variant({ state: 'disabled' })`. */
+  variant(values: Record<string, string | number>): Collection {
+    this.change('variant', () => {
+      const lines = this.items.map((item) => {
+        if (item.el.tagName !== 'instance') fail(`.variant() is for instances; ${this.where(item)} is <${item.el.tagName}>`)
+        return `${this.where(item)} → ${switchVariant(item.ws, item.el, Object.fromEntries(Object.entries(values).map(([axis, value]) => [axis, String(value)])))}`
+      })
+      return `variant ${lines.join(', ')}`
+    })
+    return this
   }
 
   // ── Helpers ──
 
   /** Runs a change on every layer: read-only and removed layers fail first; a failure drops all pending changes. */
   private change(what: string, run: () => string | null): void {
-    // An empty selection changes nothing: its warning was given when it was made.
-    if (!this.items.length) return
+    // A change that would touch nothing fails: otherwise a script reports work that never happened.
+    if (!this.items.length) {
+      this.design.change(() => fail(`nothing changed: .${what}() on ${this.origin.label}, which matched nothing${whereSearched(this.origin)}${whatsThere(this.origin)}`))
+    }
     this.design.change(() => {
       for (const item of this.items) {
         if (item.el.ownerDocument !== item.ws.doc) {
-          if (this.design.library && item.el.ownerDocument === this.design.library.doc) fail(`.${what}() on a library layer: the library is read-only`)
           fail(`.${what}() on a selection made before $.reset(); select again`)
         }
         if (!item.ws.doc.contains(item.el)) fail(`.${what}() on a layer that was removed`)
-        if (isDeclaration(item.el)) fail(`.${what}() on a component's body: components are read-only for now`)
+        // Component bodies are edited like layers; tokens and styles change through $.token and $.rename.
+        if (isDeclaration(item.el) && !item.el.closest('component, component-set')) fail(`.${what}() on a declaration: change tokens with $.token, and rename with $.rename`)
       }
       const line = run()
       for (const { ws } of this.items) this.design.touch(ws)
@@ -916,7 +1125,7 @@ export class Collection {
         for (const { el, ws } of this.items) {
           const [parent, index] = place(el)
           if (!isContainer(parent) && parent.tagName !== 'slot') fail(`${handleOf(parent)} is <${parent.tagName}>, which can't hold layers`)
-          lines.push(`inserted → ${insertAt(parent, index, parseFragment(ws.doc, content)).map((path) => path.join('.')).join(', ')}`)
+          lines.push(`inserted → ${insertAt(parent, index, checkPlaced(ws, parseFragment(ws.doc, content))).map((path) => path.join('.')).join(', ')}`)
         }
         return lines.join('; ')
       }
@@ -985,18 +1194,122 @@ function textProp(ws: Workspace, instance: Element): string | null {
   return null
 }
 
+/** How a selection was made. */
+interface Origin {
+  label: string
+  searched: Workspace[]
+  selector?: Selector
+  filters?: Filters
+}
+
+function whereSearched(origin: Origin): string {
+  if (!origin.searched.length) return ''
+  return origin.searched.length === 1 ? ` on ${origin.searched[0].name}` : ` on ${origin.searched.length} screens`
+}
+
+/** What the searched screens do have, for the filter that came up empty: names, roles, components, texts. */
+function whatsThere(origin: Origin): string {
+  const kind = typeof origin.selector === 'string' && /^[a-z][a-z-]*$/.test(origin.selector) && origin.selector !== 'any' ? origin.selector : null
+  const layers = origin.searched.flatMap((ws) => screenLayers(ws))
+  const ofKind = kind ? layers.filter((el) => el.tagName === kind) : layers
+  const list = (title: string, values: Array<string | null>) => {
+    const unique = [...new Set(values.filter((value): value is string => Boolean(value)))]
+    if (!unique.length) return `\n  no ${title} here`
+    return `\n  ${title} here: ${unique.slice(0, 12).join(', ')}${unique.length > 12 ? `, … (${unique.length})` : ''}`
+  }
+  if (kind && !ofKind.length) return `${list('kinds', layers.map((el) => el.tagName))}`
+  const filters = origin.filters ?? {}
+  if (filters.name !== undefined) return list(kind ? `${kind} names` : 'names', ofKind.map((el) => el.getAttribute('name')))
+  if (filters.role !== undefined) return list('roles', layers.map((el) => el.getAttribute('role')))
+  if (filters.of !== undefined) return list('components', layers.filter((el) => el.tagName === 'instance').map((el) => el.getAttribute('component')))
+  if (filters.text !== undefined) return list('texts', ofKind.map(ownText).map((text) => (text && text.length > 30 ? `${text.slice(0, 29)}…` : text)))
+  return ''
+}
+
+/** Edit distance, for "did you mean". */
+function distance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= a.length; i += 1) {
+    let previous = row[0]
+    row[0] = i
+    for (let j = 1; j <= b.length; j += 1) {
+      const next = row[j]
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1))
+      previous = next
+    }
+  }
+  return row[b.length]
+}
+
+/** Prop names an instance's component declares. */
+function propNames(ws: Workspace, instance: Element): string[] {
+  const id = instance.getAttribute('component') ?? ''
+  for (const doc of [ws.doc, ws.library?.doc]) {
+    if (!doc) continue
+    for (const block of declarationBlocks(doc, 'components')) {
+      for (const el of Array.from(block.getElementsByTagName('*'))) {
+        if (el.getAttribute('id') !== id) continue
+        const holder = el.tagName === 'variant' && el.parentElement ? el.parentElement : el
+        return Array.from(holder.getElementsByTagName('prop')).map((prop) => prop.getAttribute('name') ?? '').filter(Boolean)
+      }
+    }
+  }
+  return []
+}
+
+const ANY_TAG_ATTRIBUTE = new Set(Object.values(TAG_ATTRIBUTES).flat())
+const ALWAYS_ALLOWED = new Set(['name', 'role', 'slot', 'description', 'x', 'y', 'id', 'w', 'h'])
+
+/**
+ * Whether a tag takes an attribute. A near miss of a real one (`lable`,
+ * `radiuss`) fails with the real names; anything else unknown is a warning,
+ * since the format may have grown past this kit.
+ */
+function checkAttribute(design: Design, el: Element, ws: Workspace, key: string): void {
+  const own = TAG_ATTRIBUTES[el.tagName]
+  if (!own) return
+  const props = el.tagName === 'instance' ? propNames(ws, el) : []
+  const known = new Set([...own, ...(TAKES_SHARED.has(el.tagName) ? SHARED_ATTRIBUTES : []), ...ALWAYS_ALLOWED, ...props])
+  if (known.has(key) || key.startsWith('data-')) return
+  const near = [...known].filter((name) => distance(name, key) <= (name.length <= 4 ? 1 : 2))
+  const what = el.tagName === 'instance' ? `<instance> of ${el.getAttribute('component')}` : `<${el.tagName}>`
+  if (near.length) {
+    const has = props.length ? `; its props: ${props.join(', ')}` : ''
+    fail(`no attribute "${key}" on ${what}: did you mean ${near.slice(0, 3).join(' or ')}?${has}`)
+  }
+  // A real attribute of some tag (fill, radius on an instance) is lint's to judge.
+  if (ANY_TAG_ATTRIBUTE.has(key)) return
+  if (el.tagName === 'instance') {
+    fail(`no prop "${key}" on ${what}${props.length ? `; it has: ${props.join(', ')}` : ' (its component declares no props)'}`)
+  }
+  design.warn(`"${key}" isn't an attribute of ${what} in this kit's spec; set anyway`)
+}
+
 // ── Selecting ──
 
 function select(design: Design, home: Workspace, selector: Selector | undefined, filters: Filters | undefined, warnEmpty = true): Collection {
   const checked = checkFilters(filters)
   let items: Item[]
+  let searched: Workspace[] = [home]
   if (selector instanceof Collection) {
     items = selector.list.filter(({ el, ws }) => passes(el, ws, checked))
   } else if (selector !== undefined && typeof selector !== 'string') {
     const elements = Array.isArray(selector) ? selector : [selector]
     items = elements.map((el) => ({ el, ws: design.owner(el) })).filter(({ el, ws }) => passes(el, ws, checked))
   } else {
-    const screens = checked.screen === 'all' ? design.names.map((name) => design.screen(name)) : [checked.screen ? design.screen(design.find(checked.screen)) : home]
+    if (checked.within !== undefined && checked.screen !== undefined && checked.within !== checked.screen) fail('give within or screen, not both (they mean the same)')
+    const where = checked.within ?? checked.screen
+    // Inside one layer: `within: '2.1'`.
+    if (where !== undefined && /^\d+(\.\d+)*$/.test(where)) {
+      if (design.touched.has(home.name)) fail(`within ${where}: handles go stale after a change; select the layer by name instead`)
+      const scope = resolve(home, where)
+      items = layersIn(scope).filter((el) => is(el, home, selector as string | undefined, checked)).map((el) => ({ el, ws: home }))
+      const collection = new Collection(design, home, items, null, { label: label(selector, filters), searched: [home], selector, filters: checked })
+      if (warnEmpty && !items.length) design.warn(`${label(selector, filters)} matched nothing`)
+      return collection
+    }
+    const screens = where === 'all' ? design.names.map((name) => design.screen(name)) : [where ? design.screen(design.find(where)) : home]
+    searched = screens
     items = []
     for (const ws of screens) {
       if (selector !== undefined && /^\d+(\.\d+)*$/.test(selector)) {
@@ -1007,19 +1320,25 @@ function select(design: Design, home: Workspace, selector: Selector | undefined,
         continue
       }
       if (selector === 'component' || selector === 'component-set') {
-        // Component bodies: the screen's, then the library's (read-only).
-        for (const doc of [ws.doc, ws.library?.doc]) {
-          if (!doc) continue
+        // Component bodies: the screen's, then the library's.
+        const library = design.libraryWorkspace()
+        for (const [doc, owner] of [[ws.doc, ws], [library?.doc, library]] as const) {
+          if (!doc || !owner) continue
           for (const block of declarationBlocks(doc, 'components')) {
-            for (const el of Array.from(block.children)) if (el.tagName === selector && passes(el, ws, checked)) items.push({ el, ws })
+            for (const el of Array.from(block.children)) if (el.tagName === selector && passes(el, owner, checked)) items.push({ el, ws: owner })
           }
         }
         continue
       }
-      for (const el of screenLayers(ws)) if (is(el, ws, selector, checked)) items.push({ el, ws })
+      // Text with no kind (or 'any') means the text layers, not every container they sit in.
+      const wordsOnly = checked.text !== undefined && (selector === undefined || selector === 'any')
+      for (const el of screenLayers(ws)) if ((!wordsOnly || ownText(el) !== null) && is(el, ws, selector, checked)) items.push({ el, ws })
     }
   }
-  const collection = new Collection(design, home, items, null)
+  // The library's components show up once, whichever screens were searched.
+  const seen = new Set<Element>()
+  items = items.filter(({ el }) => (seen.has(el) ? false : (seen.add(el), true)))
+  const collection = new Collection(design, home, items, null, { label: label(selector, filters), searched, selector, filters: checked })
   if (warnEmpty && !items.length) design.warn(`${label(selector, filters)} matched nothing`)
   return collection
 }
@@ -1042,16 +1361,20 @@ function dollar(design: Design, home: Workspace): Query {
     screen: (name: string) => dollar(design, design.screen(design.find(name))),
     screens: () => text(screensCommand(home)),
     outline: (options: { depth?: number } = {}) => text(outlineCommand(home, undefined, { depth: options.depth })),
-    map: () => text(mapCommand(home)),
+    map: (options: { design?: boolean } = {}) => text(options.design ? designMap(home) : mapCommand(home)),
     context: (request: string, options: { target?: string; allScreens?: boolean } = {}) => text(contextCommand(home, request, options)),
-    tokens: (filter?: string, options: { type?: string } = {}) => text(tokensCommand(home, filter, { type: options.type })),
+    // Design-wide: every screen and the library.
+    tokens: (filter?: string, options: { type?: string } = {}) => text(tokensAcross(home, filter, { type: options.type })),
     styles: (filter?: string) => text(stylesCommand(home, filter)),
-    components: (filter?: string) => text(componentsCommand(home, filter)),
-    refs: (name: string) => {
-      if (design.names.length === 1) return text(refsCommand(home, name))
-      return design.names.map((screen) => `${screen}:\n${refsCommand(design.screen(screen), name).map((line) => `  ${line}`).join('\n')}`).join('\n')
-    },
+    components: (filter?: string) => text(componentsAcross(home, filter)),
+    refs: (name: string) => text(refsAcross(home, name)),
     hardcoded: () => text(hardcodedCommand(home)),
+    audit: (options: AuditOptions = {}) => audit(home, options),
+    similar: (options: SimilarOptions = {}) => similar(home, options),
+    values: (options: { only?: ValuesPart[] } = {}) => values(home, options),
+    landmarks: () => landmarks(home),
+    flows: () => flows(home),
+    resolve: (needs: string[] | string) => resolveNeeds(home, Array.isArray(needs) ? needs : needs.split(',')),
     token: (name: string, value: string | number | Record<string, string>) => designWide('token', () => {
       if (value !== null && typeof value === 'object') return runOp(home, { op: 'token', name, modes: value })
       return runOp(home, { op: 'token', name, value: String(value) })
@@ -1077,6 +1400,32 @@ function dollar(design: Design, home: Workspace): Query {
       return $
     },
     tokenize: (value: string, name: string) => designWide('tokenize', () => runOp(home, { op: 'tokenize', from: value, to: name })),
+    component: (id: string) => {
+      // This screen's declarations first, then the other screens', then the library's.
+      const places = [home, ...design.names.map((name) => design.screen(name)).filter((ws) => ws !== home), design.libraryWorkspace()].filter((ws): ws is Workspace => ws !== null)
+      for (const ws of places) {
+        const found = Array.from(ws.doc.querySelectorAll('component, component-set, variant')).find((el) => (el.getAttribute('id') === id || el.getAttribute('name') === id) && isDeclaration(el))
+        if (found) return select(design, home, found, undefined, false)
+      }
+      const known = places.flatMap((ws) => Array.from(ws.doc.querySelectorAll('component, component-set')).filter(isDeclaration).map((el) => el.getAttribute('id') ?? ''))
+      fail(`no component ${id}; components: ${[...new Set(known)].join(', ') || 'none'}`)
+    },
+    addIcons: (icons: IconSource[], options: { color?: string; size?: number } = {}) => {
+      design.change(() => design.note(addIcons(design.context(), icons, options)))
+      return $
+    },
+    promote: (name: string) => {
+      design.change(() => design.note(promote(design.context(), name)))
+      return $
+    },
+    autoTokenize: (options: { near?: number } = {}) => {
+      design.change(() => {
+        const { lines, changed } = autoTokenize(design.context(), options)
+        if (!changed) design.warn(lines.join('; '))
+        else design.note(lines.join('; '))
+      })
+      return $
+    },
     check: () => design.issues(),
     diff: () => {
       const { then, now } = design.snapshots()

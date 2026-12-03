@@ -273,3 +273,4 @@ export async function lintBoard(pkg: GuiPackage, opts: { mode?: Record<string, s
   for (const issue of found) issues.push({ level: 'error', file: issue.name, code: issue.code, message: issue.message })
   return issues
 }
+export { renderLayer, type LayerOptions, type LayerResult } from './layer'

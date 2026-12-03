@@ -1,12 +1,12 @@
 # `@dotgui/kit/query` — spec
 
-**Status: Built (first version)** · 2026-12-03 · code: [query.ts](query.ts), tests: [query.test.ts](query.test.ts). The CLI doesn't use it yet: `gui q` and the simple commands come next.
+**Status: Built (first version)** · 2026-12-03 · code: [query.ts](query.ts), tests: [query.test.ts](query.test.ts). The CLI runs it: `gui run`, and filters on the simple commands.
 
 jQuery for `.gui`. Select layers with one call, `$(selector, filters)`, then change every match with short, chainable methods. Finding, reading, changing, checking and saving all happen through one `$`.
 
 It's the one API that every host uses:
 - **Apps** (Popover, Pixelog) import it.
-- **The `gui` CLI** wraps it: simple commands for one-shot edits, and `gui q` for a few lines.
+- **The `gui` CLI** wraps it: simple commands for one-shot edits, and `gui run` for a few lines.
 - **AI agents** learn it from [CHEATSHEET.md](CHEATSHEET.md), about 1,000 tokens.
 
 ## Contents
@@ -53,7 +53,7 @@ Kept from jQuery (and from fiquery):
 - **Collections.** `$(…)` returns a collection. Setters change every layer in it and return it, so calls chain. Getters read the first layer, or all of them where noted.
 - **Callbacks.** `.each((layer, i) => …)`. A function given as a value receives `(old, i)` and returns the new value.
 - **The stack.** Moving around returns a new collection, and `.end()` steps back to the one before.
-- **Empty matches do nothing** and add a warning. They never fail.
+- **Selecting nothing is a warning; changing nothing fails.** A change on an empty selection fails, naming the search and what the searched screens do have, so a script never reports work that didn't happen.
 
 Different from jQuery, because a `.gui` is a file and not a live page:
 - **Nothing is written until `$.save()`.** Every change happens on an in-memory copy. `save` lint-checks the whole result and writes all of it, or none of it.
@@ -183,7 +183,8 @@ Every change applies to each selected layer and returns the collection, so calls
 | `.wrap(tag?)` | wraps the layers together in a `col` (or `row`, `stack`); **returns the wrapper**. They must share a parent |
 | `.unwrap()` | replaces each layer with its children; **returns the children** |
 | `.tokenize(value, name)` | the raw value (`'#6B7280'`) becomes `$name` wherever it appears in these layers. The token is added if it's new |
-| `.componentize(name)` | the first layer becomes a component, and the rest become its instances. Their differences become props; **returns the instances** |
+| `.componentize(name)` | the first layer becomes a component, and the rest become its instances. Their differences become props, named by what they hold (title, price…); **returns the instances**. Copies on other screens: the component goes in the library and they're swapped onto it |
+| `.swap(componentId)` | each layer becomes an instance of a component built the same way, its texts and images passed as props; what no prop carries is a warning. **Returns the instances** |
 
 ```ts
 $('instance', { props: { label: 'Checkout' } }).set({ label: 'Pay now' })
@@ -214,6 +215,9 @@ Markup given to `append`, `replaceWith` and the like is parsed as a fragment. Te
 | `$.hardcoded()` | raw colours that could be tokens |
 | `$.screens()` | the design's screens |
 | `$.screen(name)` | a `$` for another screen (same changes, same save) |
+| `$.promote(name)` | moves a component, token or style from the screens into the library, with the tokens, styles and components it uses; every screen's copy goes. Copies that differ fail |
+| `$.autoTokenize({ near? })` | every raw colour a token visible on its screen already has becomes the token; `near` (0–441) takes close ones too |
+| `$.audit(options)` · `$.similar(options)` · `$.values(options)` · `$.flows()` · `$.landmarks()` | `@dotgui/kit/analyze` on this design, as data |
 | `$.outline({ depth? })` / `$.map()` | the screen at a glance |
 | `$.context(request, { target?, allScreens? })` | what one request needs, in one answer, within a budget |
 
@@ -235,7 +239,7 @@ A dry run is `$.diff()` plus `$.check()` without `$.save()`.
 
 - **Errors** are one line with a hint, never a stack trace. Examples: `.text() on instance 2.3: set its text prop with .set({ label: … })`, `unknown filter "nmae"; filters: name, text, of, …`.
 - **A failed change stops the script, and nothing pending is kept.** The whole script is one unit, like `apply` today.
-- **Warnings** don't stop anything. They cover an empty selection that something was called on, and a change that set a value to what it already was. `$.warnings()` lists them, and the CLI prints them.
+- **Warnings** don't stop anything. They cover a selection that matched nothing, an attribute this kit doesn't know, and a change that set a value to what it already was. `$.warnings()` lists them, and the CLI prints them.
 
 ## What each answer looks like
 
@@ -264,16 +268,16 @@ Two ways in, with one engine underneath. Both give the same selectors, filters, 
 
 Any filter can be given as a flag (`--name`, `--text`, `--of`, `--uses`, `--screen`).
 
-**`gui q`** for anything longer, with the script as an argument or on stdin:
+**`gui run`** for anything longer, with the script as an argument or on stdin:
 
 ```bash
-gui q app.gui <<'EOF'
+gui run app.gui <<'EOF'
 const card = $('col', { name: 'Card 2' }).duplicate().set({ name: 'Card 3' })
 card.find('text').eq(0).text('Hat')
 EOF
 ```
 
-`gui q` runs the script with only `$` in scope: no files, no network, no `require`. It prints the log and warnings, then saves.
+`gui run` runs the script with only `$` in scope: no files, no network, no `require`. It prints the log and warnings, then saves.
 
 ## Coverage: today's ops → query
 

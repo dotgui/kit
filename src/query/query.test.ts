@@ -173,10 +173,32 @@ describe('finding', () => {
     expect($('component', { name: 'Button' }).count()).toBe(1)
   })
 
-  test('matching nothing is a warning', () => {
+  test('selecting nothing is a warning; changing nothing fails and says what is there', () => {
     const $ = open()
-    expect($('text', { name: 'Subtitel' }).set({ fill: '$ink' }).count()).toBe(0)
+    expect($('text', { name: 'Subtitel' }).count()).toBe(0)
     expect($.warnings()).toEqual(["$('text', { name: 'Subtitel' }) matched nothing"])
+    expect(() => $('text', { name: 'Subtitel' }).set({ fill: '$ink' })).toThrow(
+      /nothing changed: \.set\(\) on \$\('text', \{ name: 'Subtitel' \}\), which matched nothing on design\.guix\n  text names here: Title, Subtitle/,
+    )
+    expect(() => $('any', { role: 'chip', screen: 'all' }).remove()).toThrow(/matched nothing on 2 screens\n  no roles here/)
+  })
+
+  test('within: a screen, all, or inside a layer', () => {
+    const $ = open()
+    expect($('text', { within: 'settings' }).handles()).toEqual(['settings.guix 0.0'])
+    expect($('instance', { within: 'all' }).count()).toBe(2)
+    expect($('text', { within: '2.1' }).handles()).toEqual(['2.1.0', '2.1.1'])
+    expect($('text', { within: 'design.guix' }).count()).toBe(6)
+    expect(() => $('text', { within: 'all', screen: 'settings' })).toThrow(/not both/)
+  })
+
+  test('attribute typos fail with the real names', () => {
+    const $ = open()
+    expect(() => $('instance').set({ lable: 'Bags' })).toThrow('no attribute "lable" on <instance> of button: did you mean label?; its props: label')
+    expect(() => $('col', { name: 'Card' }).set({ radiuss: 4 })).toThrow(/did you mean radius\?/)
+    expect(() => $('instance').set({ size: 'l' })).toThrow('no prop "size" on <instance> of button; it has: label')
+    $('col', { name: 'Card' }).set({ 'data-test': 'x', gap: 2 })
+    expect($.warnings()).toEqual([])
   })
 
   test('attr() reads the first and warns when they differ', () => {
@@ -235,9 +257,12 @@ describe('safety', () => {
     expect(next!.xml).toBe(next!.documents!['design.guix'])
   })
 
-  test('library and component bodies are read-only', () => {
+  test('component bodies are edited like layers (in the library too); token declarations are not', () => {
     const $ = open()
-    expect(() => $('component', { name: 'Button' }).set({ name: 'B' })).toThrow(/read-only/)
+    $('component', { name: 'Button' }).set({ name: 'Primary button' })
+    expect($.save().library).toContain('<component id="button" name="Primary button">')
+    // Token declarations aren't layers: $.token changes them.
+    expect(() => $('color').set({ value: '#000' })).toThrow(/nothing changed/)
   })
 
   test('a removed layer cannot be changed', () => {
