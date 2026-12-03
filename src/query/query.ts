@@ -21,7 +21,7 @@ import {
 import { contextCommand } from './context'
 import { componentsAcross, refsAcross, tokensAcross } from './design'
 import { runOp } from './ops'
-import { componentize } from './componentize'
+import { componentize, type ComponentizeDetails } from './componentize'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
 import { addIcons, autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext, type IconSource } from './system'
@@ -972,23 +972,37 @@ export class Collection {
       const { el: model, ws } = this.items[0]
       const here = this.items.filter((item) => item.ws === ws)
       const elsewhere = this.items.filter((item) => item.ws !== ws)
-      // Copies on other screens shape the props too, so swapping them onto it keeps what they show.
-      const lines = [componentize(ws.doc, model, here.slice(1).map(({ el }) => el), name, elsewhere.map(({ el }) => el))]
-      const id = model.closest('component')?.getAttribute('id') ?? fail('the new component went missing')
-      const root = layoutRoot(ws.doc)
-      if (root) for (const instance of [root, ...layersIn(root)]) if (instance.tagName === 'instance' && instance.getAttribute('component') === id) made.push({ el: instance, ws })
+      // Copies on other screens shape the component too, so swapping them onto it keeps what they show.
+      const details: ComponentizeDetails = { settled: new Set(), instances: [] }
+      const lines = [componentize(ws.doc, model, here.slice(1).map(({ el }) => el), name, elsewhere.map(({ el }) => el), details)]
+      const component = model.closest('component') ?? fail('the new component went missing')
+      const id = component.getAttribute('id') ?? ''
+      const ctx = this.design.context()
+      // Copies that highlight different items: a variant per item, and each copy shows its own.
+      const highlight = details.highlight
+      const variantFor = (value: string, on: Workspace): Element => {
+        const set = visibleComponent(on, id) ?? fail(`${id} isn't visible on ${on.name}`)
+        if (!highlight) return set
+        return Array.from(set.children).find((child) => child.tagName === 'variant' && child.getAttribute(highlight.axis) === value) ?? fail(`${id} has no ${highlight.axis}=${value}`)
+      }
+      if (highlight) {
+        // Each instance then shows its own item, so not where makeVariants first put it.
+        lines.push(makeVariants(ctx, component, { [highlight.axis]: highlight.values }, highlight.looks).replace(/; \d+ instances? now [\w-]+$/, ''))
+        details.instances.forEach((instance, n) => switchVariant(ws, instance, { [highlight.axis]: highlight.chosen[n] }))
+      }
+      for (const instance of details.instances) made.push({ el: instance, ws })
       if (elsewhere.length) {
         // Several screens: the component goes in the library, and their copies become instances of it.
-        lines.push(promote(this.design.context(), id))
-        for (const item of elsewhere) {
-          const component = visibleComponent(item.ws, id) ?? fail(`${id} isn't visible on ${item.ws.name}`)
+        lines.push(promote(ctx, id))
+        elsewhere.forEach((item, n) => {
+          const target = variantFor(highlight?.chosen[here.length + n] ?? '', item.ws)
           const before = this.where(item)
-          const { instance, lost } = swapOnto(item.ws, item.el, component)
+          const { instance, lost } = swapOnto(item.ws, item.el, target, details.settled)
           if (lost.length) this.design.warn(`${before}: no prop for ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}; those differences are gone`)
           made.push({ el: instance, ws: item.ws })
           this.design.touch(item.ws)
-          lines.push(`swapped ${before} onto ${id}`)
-        }
+          lines.push(`swapped ${before} onto ${target.getAttribute('id')}`)
+        })
       }
       return lines.join('; ')
     })

@@ -138,7 +138,7 @@ function nodes(el: Element): Element[] {
  * values) as props. Returns the instance, and what the copy had that no prop
  * carries (those differences are lost: said, not hidden).
  */
-export function swapOnto(ws: Workspace, el: Element, component: Element): { instance: Element; lost: string[] } {
+export function swapOnto(ws: Workspace, el: Element, component: Element, settled: Set<string> = new Set()): { instance: Element; lost: string[] } {
   const id = component.getAttribute('id') ?? ''
   const body = Array.from(component.children).find((child) => !NON_LAYER.has(child.tagName) && child.tagName !== 'variant')
   if (!body) fail(`component ${id} has no body to compare with`)
@@ -169,7 +169,7 @@ export function swapOnto(ws: Workspace, el: Element, component: Element): { inst
   const lost: string[] = []
   mine.forEach((node, index) => {
     for (const attr of node.getAttributeNames()) {
-      if (['id', 'name', 'source-id', ...(index === 0 ? PLACEMENT : [])].includes(attr) || propped.has(`${index}:${attr}`)) continue
+      if (['id', 'name', 'source-id', ...(index === 0 ? PLACEMENT : [])].includes(attr) || propped.has(`${index}:${attr}`) || settled.has(`${index}:${attr}`)) continue
       if (node.getAttribute(attr) !== theirs[index].getAttribute(attr)) lost.push(`${attr} on ${handleOf(node)}`)
     }
   })
