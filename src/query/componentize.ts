@@ -5,6 +5,7 @@
 import { createComponent } from '../edit/components'
 import { pathOf } from '../edit/layers'
 import { fail, handleOf } from './doc'
+import { propName } from './naming'
 
 /** Attributes that place a copy rather than describe it: they stay on its instance. */
 const PLACEMENT = new Set(['x', 'y', 'abs', 'constraint-h', 'constraint-v', 'rotation', 'w', 'h', 'opacity'])
@@ -59,6 +60,20 @@ export function componentize(doc: Document, model: Element, copies: Element[], n
   const component = Array.from(doc.getElementsByTagName('component')).find((el) => el.contains(model))
   if (!component) fail('the new component went missing')
   const id = component.getAttribute('id') ?? ''
+  // Text props by what they hold (title, price, time…), not by position: the
+  // text keeps its id as the prop's target; instances pass the readable name.
+  const textProp = new Map<string, string>()
+  const usedNames = new Set<string>()
+  let textIndex = 0
+  for (const { el, index } of texts) {
+    const textId = el.getAttribute('id') ?? ''
+    const prop = Array.from(component.getElementsByTagName('prop')).find((one) => one.getAttribute('target') === textId)
+    if (!prop) continue
+    const values = [el.getAttribute('value') ?? '', ...copyNodes.map((list) => list[index].getAttribute('value') ?? '')]
+    const name = propName(el, values, usedNames, textIndex++)
+    prop.setAttribute('name', name)
+    textProp.set(textId, name)
+  }
   const taken = new Set(Array.from(doc.getElementsByTagName('*')).map((el) => el.getAttribute('id')).filter(Boolean))
 
   let props = Array.from(component.children).find((child) => child.tagName === 'props')
@@ -100,7 +115,7 @@ export function componentize(doc: Document, model: Element, copies: Element[], n
     }
     for (const { el, index } of texts) {
       const value = list[index].getAttribute('value')
-      if (value !== null && value !== el.getAttribute('value')) next.setAttribute(el.getAttribute('id') ?? '', value)
+      if (value !== null && value !== el.getAttribute('value')) next.setAttribute(textProp.get(el.getAttribute('id') ?? '') ?? el.getAttribute('id') ?? '', value)
     }
     for (const { index, attr, propName } of extra) {
       const value = list[index].getAttribute(attr)

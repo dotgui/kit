@@ -23,6 +23,7 @@ import { componentsAcross, refsAcross, tokensAcross } from './design'
 import { runOp } from './ops'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
+import { autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext } from './system'
 import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
 import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
 import { values, type ValuesPart, type ValuesResult } from '../analyze/values'
@@ -130,6 +131,10 @@ export interface Query {
   landmarks(): { covered: number; total: number; screens: ScreenLandmarks[] }
   /** Top-level screens vs deeper steps, and what doesn't fit. */
   flows(): FlowsResult
+  /** Moves a component, token or style from the screens into the library, with what it uses. */
+  promote(name: string): Query
+  /** Every raw colour a visible token already has becomes the token; `near` takes close ones too. */
+  autoTokenize(options?: { near?: number }): Query
   token(name: string, value: string | number | Record<string, string>): Query
   rename(from: string, to: string): Query
   tokenize(value: string, name: string): Query
@@ -191,6 +196,28 @@ class Design {
       this.opened.set(name, ws)
     }
     return ws
+  }
+
+  /** The library; with `create`, an empty one for a design that has none (written on save). */
+  libraryFor(create: boolean): Workspace['library'] {
+    if (!this.library && create) {
+      this.library = emptyLibrary()
+      this.libraryChanged = true
+      for (const ws of this.opened.values()) ws.library = this.library
+    }
+    return this.library
+  }
+
+  /** What the design-system edits (promote, swap, tokenize) work through. */
+  context(): EditContext {
+    return {
+      screens: () => this.names.map((name) => this.screen(name)),
+      library: (create) => this.libraryFor(create),
+      touch: (ws) => this.touch(ws),
+      touchLibrary: () => {
+        this.libraryChanged = true
+      },
+    }
   }
 
   /** The screen name a query (exact, or part of a file or screen name) means. */
@@ -298,7 +325,15 @@ class Design {
       if (!ws) continue
       ws.doc = parse(ws.markup) ?? fail(`${name} no longer parses`)
     }
-    if (this.libraryChanged && this.library) this.library.doc = parse(this.library.markup) ?? fail('the library no longer parses')
+    if (this.libraryChanged && this.library) {
+      if (this.library.markup === '') {
+        // A library made by this script's changes: gone with them.
+        this.library = null
+        for (const ws of this.opened.values()) ws.library = null
+      } else {
+        this.library.doc = parse(this.library.markup) ?? fail('the library no longer parses')
+      }
+    }
     this.touched.clear()
     this.libraryChanged = false
     this.lines.length = 0
@@ -895,19 +930,63 @@ export class Collection {
     return this
   }
 
-  /** The first layer becomes a component, and the rest its instances; returns the instances. */
+  /**
+   * The first layer becomes a component, and the rest its instances; returns
+   * the instances. Copies on other screens too: the component then goes in the
+   * library, and their copies are swapped onto it.
+   */
   componentize(name: string): Collection {
     if (!name) fail(".componentize() needs a name: .componentize('Card')")
     const made: Item[] = []
     this.change('componentize', () => {
       if (!this.items.length) return null
       const { el: model, ws } = this.items[0]
-      if (this.items.some((item) => item.ws !== ws)) fail('.componentize() needs layers on one screen')
-      const line = runOp(ws, { op: 'componentize', target: handleOf(model), name, also: this.items.slice(1).map(({ el }) => handleOf(el)) })
-      const id = model.closest('component')?.getAttribute('id')
+      const here = this.items.filter((item) => item.ws === ws)
+      const elsewhere = this.items.filter((item) => item.ws !== ws)
+      const lines = [runOp(ws, { op: 'componentize', target: handleOf(model), name, also: here.slice(1).map(({ el }) => handleOf(el)) })]
+      const id = model.closest('component')?.getAttribute('id') ?? fail('the new component went missing')
       const root = layoutRoot(ws.doc)
-      if (id && root) for (const instance of [root, ...layersIn(root)]) if (instance.tagName === 'instance' && instance.getAttribute('component') === id) made.push({ el: instance, ws })
-      return line
+      if (root) for (const instance of [root, ...layersIn(root)]) if (instance.tagName === 'instance' && instance.getAttribute('component') === id) made.push({ el: instance, ws })
+      if (elsewhere.length) {
+        // Several screens: the component goes in the library, and their copies become instances of it.
+        lines.push(promote(this.design.context(), id))
+        for (const item of elsewhere) {
+          const component = visibleComponent(item.ws, id) ?? fail(`${id} isn't visible on ${item.ws.name}`)
+          const before = this.where(item)
+          const { instance, lost } = swapOnto(item.ws, item.el, component)
+          if (lost.length) this.design.warn(`${before}: no prop for ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}; those differences are gone`)
+          made.push({ el: instance, ws: item.ws })
+          this.design.touch(item.ws)
+          lines.push(`swapped ${before} onto ${id}`)
+        }
+      }
+      return lines.join('; ')
+    })
+    return this.derive(made)
+  }
+
+  /**
+   * Replaces each layer with an instance of a component built the same way,
+   * passing what it shows as props; returns the instances. What the copies
+   * have that no prop carries is lost, and said in the warnings.
+   */
+  swap(componentId: string): Collection {
+    const made: Item[] = []
+    this.change('swap', () => {
+      const lines: string[] = []
+      for (const item of this.items) {
+        const component = visibleComponent(item.ws, componentId)
+        if (!component) {
+          const elsewhere = this.design.context().screens().find((ws) => visibleComponent(ws, componentId))
+          fail(elsewhere ? `${componentId} is declared on ${elsewhere.name} only, which ${item.ws.name} can't see: $.promote('${componentId}') first` : `no component ${componentId}`)
+        }
+        const before = this.where(item)
+        const { instance, lost } = swapOnto(item.ws, item.el, component)
+        if (lost.length) this.design.warn(`${before}: no prop for ${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ', …' : ''}; those differences are gone`)
+        made.push({ el: instance, ws: item.ws })
+        lines.push(before)
+      }
+      return `swapped ${lines.join(', ')} onto ${componentId}`
     })
     return this.derive(made)
   }
@@ -1212,6 +1291,18 @@ function dollar(design: Design, home: Workspace): Query {
       return $
     },
     tokenize: (value: string, name: string) => designWide('tokenize', () => runOp(home, { op: 'tokenize', from: value, to: name })),
+    promote: (name: string) => {
+      design.change(() => design.note(promote(design.context(), name)))
+      return $
+    },
+    autoTokenize: (options: { near?: number } = {}) => {
+      design.change(() => {
+        const { lines, changed } = autoTokenize(design.context(), options)
+        if (!changed) design.warn(lines.join('; '))
+        else design.note(lines.join('; '))
+      })
+      return $
+    },
     check: () => design.issues(),
     diff: () => {
       const { then, now } = design.snapshots()

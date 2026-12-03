@@ -10,6 +10,7 @@
 import { handleOf, isDeclaration, layoutRoot, type Workspace } from '../query/doc'
 import { componentElements } from '../query/read'
 import { screensOf } from '../query/design'
+import { propName, slug } from '../query/naming'
 
 export interface SimilarUse {
   screen: string
@@ -105,32 +106,6 @@ function fingerprint(el: Element, memo: Map<Element, string>): string {
 /** The layers of a subtree in a fixed order, so copies line up place by place. */
 function nodes(el: Element): Element[] {
   return [el, ...layerChildren(el).flatMap(nodes)]
-}
-
-function slug(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'value'
-}
-
-const MONTH = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i
-
-/** A prop's name: the layer's own name or role, else what its text looks like, else its place. */
-function propName(el: Element, values: string[], used: Set<string>, textIndex: number): string {
-  const own = el.getAttribute('name') ?? el.getAttribute('role')
-  let name = own && !/^(text|img|image|frame|rectangle|group|vector)\s*\d*$/i.test(own) ? slug(own) : ''
-  if (!name && el.tagName === 'img') name = 'image'
-  if (!name) {
-    const all = (test: (value: string) => boolean) => values.length > 0 && values.every(test)
-    if (all((value) => /^[$€£¥₹]\s?[\d.,]+|[\d.,]+\s?[$€£¥₹]$/.test(value.trim()))) name = 'price'
-    else if (all((value) => /^\d{1,2}:\d{2}(\s?[ap]m)?$/i.test(value.trim()))) name = 'time'
-    else if (all((value) => MONTH.test(value) || /^\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?$/.test(value.trim()))) name = 'date'
-    else if (all((value) => /^[A-Z]{3}$/.test(value.trim()))) name = 'code'
-    else if (all((value) => /^[\d.,%+-]+$/.test(value.trim()))) name = 'number'
-    else name = ['title', 'subtitle', 'detail'][textIndex] ?? `text-${textIndex + 1}`
-  }
-  let unique = name
-  for (let n = 2; used.has(unique); n += 1) unique = `${name}-${n}`
-  used.add(unique)
-  return unique
 }
 
 /** A group's name: the copies' shared layer name (digits dropped), its role, or its first text prop. */
