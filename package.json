@@ -17,6 +17,7 @@
     "./autofix": "./src/autofix/index.ts",
     "./rasterize": "./src/rasterize/index.ts",
     "./edit": "./src/edit/index.ts",
+    "./query": "./src/query/index.ts",
     "./diff": "./src/diff/index.ts"
   },
   "bin": {
