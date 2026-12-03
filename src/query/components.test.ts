@@ -89,7 +89,9 @@ describe('editing components', () => {
     $('instance').variant({ state: 'disabled' })
     const { library, screens } = $.save()
     expect(library).toContain('<component-set id="button" name="Button">')
-    expect(library).toContain('<variant id="button-disabled" state="disabled"><row w="fill" h="48" radius="8" fill="$grey"')
+    // Each variant carries the props: the renderer reads a variant's own.
+    expect(library).toContain('<variant id="button-disabled" state="disabled"><props><prop name="label" type="string" target="button-label" /></props><row w="fill" h="48" radius="8" fill="$grey"')
+    expect(library!.match(/<prop name="label"/g)).toHaveLength(2)
     expect(screens['cart.guix']).toContain('<instance component="button-disabled" label="Checkout" />')
   })
 

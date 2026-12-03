@@ -59,8 +59,20 @@ function propsBlock(owner: Element, create: boolean): Element | null {
   return block
 }
 
+/**
+ * Where a component's props are declared: the component itself, or every
+ * variant of a set. Each variant is a component in its own right (the
+ * renderer reads a variant's own <props>), so a set's props are repeated in
+ * each, and edited in each.
+ */
+function propHolders(owner: Element): Element[] {
+  if (owner.tagName !== 'component-set') return [owner]
+  const variants = Array.from(owner.children).filter((child) => child.tagName === 'variant')
+  return variants.length ? variants : [owner]
+}
+
 export function propsOf(el: Element): PropInfo[] {
-  const block = propsBlock(propOwner(el), false)
+  const block = propsBlock(propHolders(propOwner(el))[0], false)
   return block ? Array.from(block.children).filter((child) => child.tagName === 'prop').map((prop) => ({
     name: prop.getAttribute('name') ?? '',
     type: prop.getAttribute('type') ?? 'string',
@@ -156,20 +168,22 @@ export function addProp(ctx: EditContext, el: Element, name: string, targets: El
   prop.setAttribute('type', type)
   prop.setAttribute('target', ids.join(' '))
   if (bind !== DEFAULT_BIND[type]) prop.setAttribute('bind', bind)
-  propsBlock(owner, true)!.appendChild(prop)
+  for (const holder of propHolders(owner)) propsBlock(holder, true)!.appendChild(prop.cloneNode(true))
   return `added prop ${name} (${type}${bind !== DEFAULT_BIND[type] ? `, ${bind}` : ''}) to ${owner.getAttribute('id')}, on ${ids.join(', ')}`
 }
 
 /** Renames a prop, and the attribute on every instance of the component, on every screen. */
 export function renameProp(ctx: EditContext, el: Element, from: string, to: string): string {
   const owner = propOwner(el)
-  const prop = Array.from(propsBlock(owner, false)?.children ?? []).find((child) => child.getAttribute('name') === from)
-  if (!prop) fail(`${owner.getAttribute('id')} has no prop ${from}; it has: ${propsOf(owner).map((item) => item.name).join(', ') || 'none'}`)
+  const props = propHolders(owner).flatMap((holder) => Array.from(propsBlock(holder, false)?.children ?? []).filter((child) => child.getAttribute('name') === from))
+  if (!props.length) fail(`${owner.getAttribute('id')} has no prop ${from}; it has: ${propsOf(owner).map((item) => item.name).join(', ') || 'none'}`)
   if (!/^[a-z][a-z0-9-]*$/.test(to)) fail(`prop names are kebab-case: ${to}`)
   if (propsOf(owner).some((item) => item.name === to)) fail(`${owner.getAttribute('id')} already has a prop ${to}`)
-  // A string prop named after its text's id had no target: keep pointing at it.
-  if (!prop.getAttribute('target') && owner.ownerDocument.querySelector(`[id="${from}"]`)) prop.setAttribute('target', from)
-  prop.setAttribute('name', to)
+  for (const prop of props) {
+    // A string prop named after its text's id had no target: keep pointing at it.
+    if (!prop.getAttribute('target') && owner.ownerDocument.querySelector(`[id="${from}"]`)) prop.setAttribute('target', from)
+    prop.setAttribute('name', to)
+  }
   let count = 0
   for (const { el: instance, touch } of instancesOf(ctx, owner)) {
     const value = instance.getAttribute(from)
@@ -185,11 +199,13 @@ export function renameProp(ctx: EditContext, el: Element, from: string, to: stri
 /** Removes a prop, and its value from every instance. */
 export function removeProp(ctx: EditContext, el: Element, name: string): string {
   const owner = propOwner(el)
-  const prop = Array.from(propsBlock(owner, false)?.children ?? []).find((child) => child.getAttribute('name') === name)
-  if (!prop) fail(`${owner.getAttribute('id')} has no prop ${name}; it has: ${propsOf(owner).map((item) => item.name).join(', ') || 'none'}`)
-  const block = prop.parentElement
-  prop.remove()
-  if (block && !block.children.length) block.remove()
+  const props = propHolders(owner).flatMap((holder) => Array.from(propsBlock(holder, false)?.children ?? []).filter((child) => child.getAttribute('name') === name))
+  if (!props.length) fail(`${owner.getAttribute('id')} has no prop ${name}; it has: ${propsOf(owner).map((item) => item.name).join(', ') || 'none'}`)
+  for (const prop of props) {
+    const block = prop.parentElement
+    prop.remove()
+    if (block && !block.children.length) block.remove()
+  }
   let count = 0
   for (const { el: instance, touch } of instancesOf(ctx, owner)) {
     if (!instance.hasAttribute(name)) continue
@@ -233,8 +249,8 @@ export function makeVariants(ctx: EditContext, el: Element, axes: Record<string,
   const ns = doc.documentElement.namespaceURI
   const set = doc.createElementNS(ns, 'component-set')
   for (const attr of Array.from(component.attributes)) set.setAttribute(attr.name, attr.value)
+  // Each variant carries the props itself: the renderer reads a variant's own.
   const props = propsBlock(component, false)
-  if (props) set.appendChild(props)
   const taken = usedIds(doc)
   const variantIds: string[] = []
   for (const combo of combos) {
@@ -245,6 +261,7 @@ export function makeVariants(ctx: EditContext, el: Element, axes: Record<string,
     const variant = doc.createElementNS(ns, 'variant')
     variant.setAttribute('id', variantId)
     for (const axis of names) variant.setAttribute(axis, combo[axis])
+    if (props) variant.appendChild(props.cloneNode(true))
     const copy = body.cloneNode(true) as Element
     for (const [key, look] of Object.entries(looks)) {
       const [axis, value] = key.split('=')
