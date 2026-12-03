@@ -25,6 +25,7 @@ import { componentize } from './componentize'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
 import { autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext } from './system'
+import { addProp, declaredComponent, makeVariants, propOwner, propsOf, removeProp, renameProp, switchVariant, type PropInfo, type PropType, type VariantLooks } from './components'
 import { audit, type AuditOptions, type AuditResult } from '../analyze/audit'
 import { similar, type SimilarOptions, type SimilarResult } from '../analyze/similar'
 import { values, type ValuesPart, type ValuesResult } from '../analyze/values'
@@ -90,6 +91,8 @@ export interface LayerInfo {
 /** A lint issue a pending change adds, with the screen it's on. */
 export interface QueryIssue extends LintIssue {
   screen: string
+  /** The same problem was already there: a change copied it (a variant of a body that had it). */
+  repeat?: boolean
 }
 
 export interface SaveResult {
@@ -132,6 +135,8 @@ export interface Query {
   landmarks(): { covered: number; total: number; screens: ScreenLandmarks[] }
   /** Top-level screens vs deeper steps, and what doesn't fit. */
   flows(): FlowsResult
+  /** A component (or a set, or one variant) by id or name, wherever it's declared: edit its body like any layers. */
+  component(id: string): Collection
   /** Moves a component, token or style from the screens into the library, with what it uses. */
   promote(name: string): Query
   /** Every raw colour a visible token already has becomes the token; `near` takes close ones too. */
@@ -199,6 +204,17 @@ class Design {
     return ws
   }
 
+  private libraryScreen: Workspace | null = null
+
+  /** The library as a workspace, so its component bodies can be selected and edited like a screen's layers. */
+  libraryWorkspace(): Workspace | null {
+    if (!this.library) return null
+    this.libraryScreen ??= { store: this.store, name: 'library', markup: this.library.markup, doc: this.library.doc, library: null }
+    this.libraryScreen.doc = this.library.doc
+    this.libraryScreen.markup = this.library.markup
+    return this.libraryScreen
+  }
+
   /** The library; with `create`, an empty one for a design that has none (written on save). */
   libraryFor(create: boolean): Workspace['library'] {
     if (!this.library && create) {
@@ -230,7 +246,7 @@ class Design {
   /** The screen an element is on. */
   owner(el: Element): Workspace {
     for (const ws of this.opened.values()) if (el.ownerDocument === ws.doc) return ws
-    if (this.library && el.ownerDocument === this.library.doc) fail('that layer is in the library, which is read-only')
+    if (this.library && el.ownerDocument === this.library.doc) return this.libraryWorkspace()!
     fail('that layer is not in this design')
   }
 
@@ -271,14 +287,15 @@ class Design {
   /** Lint errors the pending changes add: the library on its own, each screen against it. */
   issues(pending = this.pending()): QueryIssue[] {
     const issues: QueryIssue[] = []
-    if (pending.library !== undefined && this.library) {
-      for (const issue of addedIssues(lintMarkup(this.library.markup).issues, lintMarkup(pending.library).issues)) issues.push({ ...issue, screen: 'library' })
+    const added = (was: LintIssue[], now: LintIssue[], screen: string) => {
+      const known = new Set(was.map((issue) => `${issue.level}|${issue.message}`))
+      for (const issue of addedIssues(was, now)) issues.push({ ...issue, screen, ...(known.has(`${issue.level}|${issue.message}`) ? { repeat: true } : {}) })
     }
+    if (pending.library !== undefined && this.library) added(lintMarkup(this.library.markup).issues, lintMarkup(pending.library).issues, 'library')
     const before = this.library?.markup
     const after = pending.library ?? before
     for (const [name, next] of Object.entries(pending.screens)) {
-      const was = this.screen(name).markup
-      for (const issue of addedIssues(lintMarkup(was, { library: before }).issues, lintMarkup(next, { library: after }).issues)) issues.push({ ...issue, screen: name })
+      added(lintMarkup(this.screen(name).markup, { library: before }).issues, lintMarkup(next, { library: after }).issues, name)
     }
     return issues
   }
@@ -289,7 +306,8 @@ class Design {
       const errors = this.issues(pending).filter((issue) => issue.level === 'error')
       if (errors.length) {
         const list = errors.slice(0, 6).map((issue) => `  ${this.names.length > 1 ? `${issue.screen}: ` : ''}${issue.where ? `${issue.where}: ` : ''}${issue.message}`).join('\n')
-        fail(`not saved: the changes add ${errors.length} lint error${errors.length === 1 ? '' : 's'}\n${list}${errors.length > 6 ? `\n  +${errors.length - 6} more` : ''}`)
+        const repeats = errors.some((issue) => issue.repeat)
+        fail(`not saved: the changes add ${errors.length} lint error${errors.length === 1 ? '' : 's'}\n${list}${errors.length > 6 ? `\n  +${errors.length - 6} more` : ''}${repeats ? '\n  these repeat errors the original already had: fix them in the original first, then try again' : ''}`)
       }
     }
     const result: SaveResult = { screens: pending.screens, log: [...this.lines], warnings: [...this.warned] }
@@ -343,6 +361,11 @@ class Design {
 
   /** Marks a screen changed; a token op that reached the library marks it too. */
   touch(ws: Workspace): void {
+    // An edit in the library (a component body there) changes the library, not a screen.
+    if (ws === this.libraryScreen) {
+      this.libraryChanged = true
+      return
+    }
     this.touched.add(ws.name)
     if (ws.libraryChanged) {
       this.libraryChanged = true
@@ -993,6 +1016,66 @@ export class Collection {
     return this.derive(made)
   }
 
+  // ── Components ──
+
+  /** A component's props; with values, sets props on instances by name (unknown names fail with the real ones). */
+  props(): PropInfo[]
+  props(values: Record<string, AttrValue>): Collection
+  props(values?: Record<string, AttrValue>): PropInfo[] | Collection {
+    if (values === undefined) return this.items.length ? propsOf(this.items[0].el) : []
+    for (const { el, ws } of this.items) {
+      if (el.tagName !== 'instance') fail(`.props() sets an instance's props; ${this.where({ el, ws })} is <${el.tagName}> (use .set())`)
+      const component = declaredComponent(ws, el.getAttribute('component') ?? '') ?? fail(`${this.where({ el, ws })}: component ${el.getAttribute('component')} isn't declared where this screen can see it`)
+      const names = propsOf(component).map((prop) => prop.name)
+      for (const key of Object.keys(values)) if (!names.includes(key)) fail(`${el.getAttribute('component')} has no prop "${key}"; it has: ${names.join(', ') || 'none'}`)
+    }
+    return this.set(values)
+  }
+
+  /** Adds a prop to this component, on the layers `target` selects inside it (default: a text's words, an image's source). */
+  addProp(name: string, target: Selector, options: { type?: PropType; bind?: string } = {}): Collection {
+    this.change('addProp', () => {
+      const [{ el, ws }] = this.items
+      const owner = propOwner(el)
+      const inside = typeof target === 'string' ? this.derive([{ el: owner, ws }]).find(target) : select(this.design, this.home, target, undefined, false)
+      const targets = inside.toArray().filter((node) => owner.contains(node))
+      if (!targets.length) fail(`nothing inside ${owner.getAttribute('id')} matches ${typeof target === 'string' ? target : 'that selection'}`)
+      return addProp(this.design.context(), el, name, targets, options)
+    })
+    return this
+  }
+
+  renameProp(from: string, to: string): Collection {
+    this.change('renameProp', () => renameProp(this.design.context(), this.items[0].el, from, to))
+    return this
+  }
+
+  removeProp(name: string): Collection {
+    this.change('removeProp', () => removeProp(this.design.context(), this.items[0].el, name))
+    return this
+  }
+
+  /**
+   * Makes this component a set with a variant per combination of options; looks
+   * apply to the variants with that option: `{ 'state=disabled': { fill: '$grey' } }`.
+   */
+  variants(axes: Record<string, Array<string | number>>, looks: VariantLooks = {}): Collection {
+    this.change('variants', () => makeVariants(this.design.context(), this.items[0].el, Object.fromEntries(Object.entries(axes).map(([axis, list]) => [axis, list.map(String)])), looks))
+    return this
+  }
+
+  /** Switches instances to the variant with these options: `.variant({ state: 'disabled' })`. */
+  variant(values: Record<string, string | number>): Collection {
+    this.change('variant', () => {
+      const lines = this.items.map((item) => {
+        if (item.el.tagName !== 'instance') fail(`.variant() is for instances; ${this.where(item)} is <${item.el.tagName}>`)
+        return `${this.where(item)} → ${switchVariant(item.ws, item.el, Object.fromEntries(Object.entries(values).map(([axis, value]) => [axis, String(value)])))}`
+      })
+      return `variant ${lines.join(', ')}`
+    })
+    return this
+  }
+
   // ── Helpers ──
 
   /** Runs a change on every layer: read-only and removed layers fail first; a failure drops all pending changes. */
@@ -1004,11 +1087,11 @@ export class Collection {
     this.design.change(() => {
       for (const item of this.items) {
         if (item.el.ownerDocument !== item.ws.doc) {
-          if (this.design.library && item.el.ownerDocument === this.design.library.doc) fail(`.${what}() on a library layer: the library is read-only`)
           fail(`.${what}() on a selection made before $.reset(); select again`)
         }
         if (!item.ws.doc.contains(item.el)) fail(`.${what}() on a layer that was removed`)
-        if (isDeclaration(item.el)) fail(`.${what}() on a component's body: components are read-only for now`)
+        // Component bodies are edited like layers; tokens and styles change through $.token and $.rename.
+        if (isDeclaration(item.el) && !item.el.closest('component, component-set')) fail(`.${what}() on a declaration: change tokens with $.token, and rename with $.rename`)
       }
       const line = run()
       for (const { ws } of this.items) this.design.touch(ws)
@@ -1218,11 +1301,12 @@ function select(design: Design, home: Workspace, selector: Selector | undefined,
         continue
       }
       if (selector === 'component' || selector === 'component-set') {
-        // Component bodies: the screen's, then the library's (read-only).
-        for (const doc of [ws.doc, ws.library?.doc]) {
-          if (!doc) continue
+        // Component bodies: the screen's, then the library's.
+        const library = design.libraryWorkspace()
+        for (const [doc, owner] of [[ws.doc, ws], [library?.doc, library]] as const) {
+          if (!doc || !owner) continue
           for (const block of declarationBlocks(doc, 'components')) {
-            for (const el of Array.from(block.children)) if (el.tagName === selector && passes(el, ws, checked)) items.push({ el, ws })
+            for (const el of Array.from(block.children)) if (el.tagName === selector && passes(el, owner, checked)) items.push({ el, ws: owner })
           }
         }
         continue
@@ -1232,6 +1316,9 @@ function select(design: Design, home: Workspace, selector: Selector | undefined,
       for (const el of screenLayers(ws)) if ((!wordsOnly || ownText(el) !== null) && is(el, ws, selector, checked)) items.push({ el, ws })
     }
   }
+  // The library's components show up once, whichever screens were searched.
+  const seen = new Set<Element>()
+  items = items.filter(({ el }) => (seen.has(el) ? false : (seen.add(el), true)))
   const collection = new Collection(design, home, items, null, { label: label(selector, filters), searched, selector, filters: checked })
   if (warnEmpty && !items.length) design.warn(`${label(selector, filters)} matched nothing`)
   return collection
@@ -1293,6 +1380,16 @@ function dollar(design: Design, home: Workspace): Query {
       return $
     },
     tokenize: (value: string, name: string) => designWide('tokenize', () => runOp(home, { op: 'tokenize', from: value, to: name })),
+    component: (id: string) => {
+      // This screen's declarations first, then the other screens', then the library's.
+      const places = [home, ...design.names.map((name) => design.screen(name)).filter((ws) => ws !== home), design.libraryWorkspace()].filter((ws): ws is Workspace => ws !== null)
+      for (const ws of places) {
+        const found = Array.from(ws.doc.querySelectorAll('component, component-set, variant')).find((el) => (el.getAttribute('id') === id || el.getAttribute('name') === id) && isDeclaration(el))
+        if (found) return select(design, home, found, undefined, false)
+      }
+      const known = places.flatMap((ws) => Array.from(ws.doc.querySelectorAll('component, component-set')).filter(isDeclaration).map((el) => el.getAttribute('id') ?? ''))
+      fail(`no component ${id}; components: ${[...new Set(known)].join(', ') || 'none'}`)
+    },
     promote: (name: string) => {
       design.change(() => design.note(promote(design.context(), name)))
       return $

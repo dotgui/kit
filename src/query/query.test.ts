@@ -257,9 +257,12 @@ describe('safety', () => {
     expect(next!.xml).toBe(next!.documents!['design.guix'])
   })
 
-  test('library and component bodies are read-only', () => {
+  test('component bodies are edited like layers (in the library too); token declarations are not', () => {
     const $ = open()
-    expect(() => $('component', { name: 'Button' }).set({ name: 'B' })).toThrow(/read-only/)
+    $('component', { name: 'Button' }).set({ name: 'Primary button' })
+    expect($.save().library).toContain('<component id="button" name="Primary button">')
+    // Token declarations aren't layers: $.token changes them.
+    expect(() => $('color').set({ value: '#000' })).toThrow(/nothing changed/)
   })
 
   test('a removed layer cannot be changed', () => {

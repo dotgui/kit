@@ -35,3 +35,4 @@ export { componentsAcross, coverage, refsAcross, screensOf, tokensAcross } from 
 export { normalizeOp, runOp, runOps, targets, type Op } from './ops'
 export { componentize } from './componentize'
 export { compareDocuments, describeSnapshots, screenLabel, type Snapshot } from './changes'
+export { addProp, axesOf, componentIds, declaredComponent, makeVariants, propOwner, propsOf, removeProp, renameProp, switchVariant, type PropInfo, type PropType, type VariantLooks } from './components'
