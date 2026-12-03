@@ -21,6 +21,7 @@ import {
 } from './read'
 import { contextCommand } from './context'
 import { runOp } from './ops'
+import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
 
 // ── Types ──
@@ -58,11 +59,13 @@ export interface Filters {
   stroke?: Pattern
   role?: Pattern
   has?: Selector | [Selector | undefined, Filters?]
+  /** Where to look: a screen name, 'all', or a handle (inside that layer). The same as `screen`. */
+  within?: string
   screen?: string
   where?: (el: Element) => boolean
 }
 
-const FILTERS = ['name', 'text', 'of', 'props', 'uses', 'fill', 'stroke', 'role', 'has', 'screen', 'where']
+const FILTERS = ['name', 'text', 'of', 'props', 'uses', 'fill', 'stroke', 'role', 'has', 'within', 'screen', 'where']
 
 /** A layer's attribute value for `.set`: a function gets the old value and the layer's place in the selection. */
 export type AttrValue = string | number | null | undefined | ((old: string | null, index: number) => string | number | null | undefined)
@@ -484,6 +487,8 @@ export class Collection {
     private readonly home: Workspace,
     private readonly items: Item[],
     private readonly previous: Collection | null,
+    /** @internal How the selection was made, for saying what was there when it matched nothing. */
+    private readonly origin: Origin = { label: '$(…)', searched: [] },
   ) {}
 
   // ── Moving around ──
@@ -491,7 +496,7 @@ export class Collection {
   private derive(items: Item[]): Collection {
     const seen = new Set<Element>()
     const unique = items.filter(({ el }) => (seen.has(el) ? false : (seen.add(el), true)))
-    return new Collection(this.design, this.home, unique, this)
+    return new Collection(this.design, this.home, unique, this, { label: `${this.origin.label}…`, searched: this.origin.searched })
   }
 
   /** Matching layers inside these (not these themselves). */
@@ -722,6 +727,9 @@ export class Collection {
     const entries = Object.entries(attrs ?? {})
     if (!entries.length) fail('.set() needs attributes: .set({ radius: 12 })')
     this.change('set', () => {
+      for (const { el, ws } of this.items) {
+        for (const [key, raw] of entries) if (raw !== null && raw !== undefined && raw !== '') checkAttribute(this.design, el, ws, el.tagName === 'text' && key === 'color' ? 'fill' : key)
+      }
       let changed = false
       this.items.forEach(({ el }, index) => {
         for (const [key, raw] of entries) {
@@ -892,8 +900,10 @@ export class Collection {
 
   /** Runs a change on every layer: read-only and removed layers fail first; a failure drops all pending changes. */
   private change(what: string, run: () => string | null): void {
-    // An empty selection changes nothing: its warning was given when it was made.
-    if (!this.items.length) return
+    // A change that would touch nothing fails: otherwise a script reports work that never happened.
+    if (!this.items.length) {
+      this.design.change(() => fail(`nothing changed: .${what}() on ${this.origin.label}, which matched nothing${whereSearched(this.origin)}${whatsThere(this.origin)}`))
+    }
     this.design.change(() => {
       for (const item of this.items) {
         if (item.el.ownerDocument !== item.ws.doc) {
@@ -985,18 +995,122 @@ function textProp(ws: Workspace, instance: Element): string | null {
   return null
 }
 
+/** How a selection was made. */
+interface Origin {
+  label: string
+  searched: Workspace[]
+  selector?: Selector
+  filters?: Filters
+}
+
+function whereSearched(origin: Origin): string {
+  if (!origin.searched.length) return ''
+  return origin.searched.length === 1 ? ` on ${origin.searched[0].name}` : ` on ${origin.searched.length} screens`
+}
+
+/** What the searched screens do have, for the filter that came up empty: names, roles, components, texts. */
+function whatsThere(origin: Origin): string {
+  const kind = typeof origin.selector === 'string' && /^[a-z][a-z-]*$/.test(origin.selector) && origin.selector !== 'any' ? origin.selector : null
+  const layers = origin.searched.flatMap((ws) => screenLayers(ws))
+  const ofKind = kind ? layers.filter((el) => el.tagName === kind) : layers
+  const list = (title: string, values: Array<string | null>) => {
+    const unique = [...new Set(values.filter((value): value is string => Boolean(value)))]
+    if (!unique.length) return `\n  no ${title} here`
+    return `\n  ${title} here: ${unique.slice(0, 12).join(', ')}${unique.length > 12 ? `, … (${unique.length})` : ''}`
+  }
+  if (kind && !ofKind.length) return `${list('kinds', layers.map((el) => el.tagName))}`
+  const filters = origin.filters ?? {}
+  if (filters.name !== undefined) return list(kind ? `${kind} names` : 'names', ofKind.map((el) => el.getAttribute('name')))
+  if (filters.role !== undefined) return list('roles', layers.map((el) => el.getAttribute('role')))
+  if (filters.of !== undefined) return list('components', layers.filter((el) => el.tagName === 'instance').map((el) => el.getAttribute('component')))
+  if (filters.text !== undefined) return list('texts', ofKind.map(ownText).map((text) => (text && text.length > 30 ? `${text.slice(0, 29)}…` : text)))
+  return ''
+}
+
+/** Edit distance, for "did you mean". */
+function distance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, index) => index)
+  for (let i = 1; i <= a.length; i += 1) {
+    let previous = row[0]
+    row[0] = i
+    for (let j = 1; j <= b.length; j += 1) {
+      const next = row[j]
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1))
+      previous = next
+    }
+  }
+  return row[b.length]
+}
+
+/** Prop names an instance's component declares. */
+function propNames(ws: Workspace, instance: Element): string[] {
+  const id = instance.getAttribute('component') ?? ''
+  for (const doc of [ws.doc, ws.library?.doc]) {
+    if (!doc) continue
+    for (const block of declarationBlocks(doc, 'components')) {
+      for (const el of Array.from(block.getElementsByTagName('*'))) {
+        if (el.getAttribute('id') !== id) continue
+        const holder = el.tagName === 'variant' && el.parentElement ? el.parentElement : el
+        return Array.from(holder.getElementsByTagName('prop')).map((prop) => prop.getAttribute('name') ?? '').filter(Boolean)
+      }
+    }
+  }
+  return []
+}
+
+const ANY_TAG_ATTRIBUTE = new Set(Object.values(TAG_ATTRIBUTES).flat())
+const ALWAYS_ALLOWED = new Set(['name', 'role', 'slot', 'description', 'x', 'y', 'id', 'w', 'h'])
+
+/**
+ * Whether a tag takes an attribute. A near miss of a real one (`lable`,
+ * `radiuss`) fails with the real names; anything else unknown is a warning,
+ * since the format may have grown past this kit.
+ */
+function checkAttribute(design: Design, el: Element, ws: Workspace, key: string): void {
+  const own = TAG_ATTRIBUTES[el.tagName]
+  if (!own) return
+  const props = el.tagName === 'instance' ? propNames(ws, el) : []
+  const known = new Set([...own, ...(TAKES_SHARED.has(el.tagName) ? SHARED_ATTRIBUTES : []), ...ALWAYS_ALLOWED, ...props])
+  if (known.has(key) || key.startsWith('data-')) return
+  const near = [...known].filter((name) => distance(name, key) <= (name.length <= 4 ? 1 : 2))
+  const what = el.tagName === 'instance' ? `<instance> of ${el.getAttribute('component')}` : `<${el.tagName}>`
+  if (near.length) {
+    const has = props.length ? `; its props: ${props.join(', ')}` : ''
+    fail(`no attribute "${key}" on ${what}: did you mean ${near.slice(0, 3).join(' or ')}?${has}`)
+  }
+  // A real attribute of some tag (fill, radius on an instance) is lint's to judge.
+  if (ANY_TAG_ATTRIBUTE.has(key)) return
+  if (el.tagName === 'instance') {
+    fail(`no prop "${key}" on ${what}${props.length ? `; it has: ${props.join(', ')}` : ' (its component declares no props)'}`)
+  }
+  design.warn(`"${key}" isn't an attribute of ${what} in this kit's spec; set anyway`)
+}
+
 // ── Selecting ──
 
 function select(design: Design, home: Workspace, selector: Selector | undefined, filters: Filters | undefined, warnEmpty = true): Collection {
   const checked = checkFilters(filters)
   let items: Item[]
+  let searched: Workspace[] = [home]
   if (selector instanceof Collection) {
     items = selector.list.filter(({ el, ws }) => passes(el, ws, checked))
   } else if (selector !== undefined && typeof selector !== 'string') {
     const elements = Array.isArray(selector) ? selector : [selector]
     items = elements.map((el) => ({ el, ws: design.owner(el) })).filter(({ el, ws }) => passes(el, ws, checked))
   } else {
-    const screens = checked.screen === 'all' ? design.names.map((name) => design.screen(name)) : [checked.screen ? design.screen(design.find(checked.screen)) : home]
+    if (checked.within !== undefined && checked.screen !== undefined && checked.within !== checked.screen) fail('give within or screen, not both (they mean the same)')
+    const where = checked.within ?? checked.screen
+    // Inside one layer: `within: '2.1'`.
+    if (where !== undefined && /^\d+(\.\d+)*$/.test(where)) {
+      if (design.touched.has(home.name)) fail(`within ${where}: handles go stale after a change; select the layer by name instead`)
+      const scope = resolve(home, where)
+      items = layersIn(scope).filter((el) => is(el, home, selector as string | undefined, checked)).map((el) => ({ el, ws: home }))
+      const collection = new Collection(design, home, items, null, { label: label(selector, filters), searched: [home], selector, filters: checked })
+      if (warnEmpty && !items.length) design.warn(`${label(selector, filters)} matched nothing`)
+      return collection
+    }
+    const screens = where === 'all' ? design.names.map((name) => design.screen(name)) : [where ? design.screen(design.find(where)) : home]
+    searched = screens
     items = []
     for (const ws of screens) {
       if (selector !== undefined && /^\d+(\.\d+)*$/.test(selector)) {
@@ -1019,7 +1133,7 @@ function select(design: Design, home: Workspace, selector: Selector | undefined,
       for (const el of screenLayers(ws)) if (is(el, ws, selector, checked)) items.push({ el, ws })
     }
   }
-  const collection = new Collection(design, home, items, null)
+  const collection = new Collection(design, home, items, null, { label: label(selector, filters), searched, selector, filters: checked })
   if (warnEmpty && !items.length) design.warn(`${label(selector, filters)} matched nothing`)
   return collection
 }

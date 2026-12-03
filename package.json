@@ -30,7 +30,8 @@
   "scripts": {
     "gen:spec": "bun run scripts/gen-spec.ts",
     "gen:spec:check": "bun run scripts/gen-spec.ts && git -C ../core diff --exit-code spec/spec.json",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "gen:attributes": "bun run scripts/gen-attributes.ts"
   },
   "keywords": [
     "dotgui",

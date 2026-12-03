@@ -1,12 +1,12 @@
 # `@dotgui/kit/query` — spec
 
-**Status: Built (first version)** · 2026-12-03 · code: [query.ts](query.ts), tests: [query.test.ts](query.test.ts). The CLI doesn't use it yet: `gui q` and the simple commands come next.
+**Status: Built (first version)** · 2026-12-03 · code: [query.ts](query.ts), tests: [query.test.ts](query.test.ts). The CLI runs it: `gui run`, and filters on the simple commands.
 
 jQuery for `.gui`. Select layers with one call, `$(selector, filters)`, then change every match with short, chainable methods. Finding, reading, changing, checking and saving all happen through one `$`.
 
 It's the one API that every host uses:
 - **Apps** (Popover, Pixelog) import it.
-- **The `gui` CLI** wraps it: simple commands for one-shot edits, and `gui q` for a few lines.
+- **The `gui` CLI** wraps it: simple commands for one-shot edits, and `gui run` for a few lines.
 - **AI agents** learn it from [CHEATSHEET.md](CHEATSHEET.md), about 1,000 tokens.
 
 ## Contents
@@ -264,16 +264,16 @@ Two ways in, with one engine underneath. Both give the same selectors, filters, 
 
 Any filter can be given as a flag (`--name`, `--text`, `--of`, `--uses`, `--screen`).
 
-**`gui q`** for anything longer, with the script as an argument or on stdin:
+**`gui run`** for anything longer, with the script as an argument or on stdin:
 
 ```bash
-gui q app.gui <<'EOF'
+gui run app.gui <<'EOF'
 const card = $('col', { name: 'Card 2' }).duplicate().set({ name: 'Card 3' })
 card.find('text').eq(0).text('Hat')
 EOF
 ```
 
-`gui q` runs the script with only `$` in scope: no files, no network, no `require`. It prints the log and warnings, then saves.
+`gui run` runs the script with only `$` in scope: no files, no network, no `require`. It prints the log and warnings, then saves.
 
 ## Coverage: today's ops → query
 
