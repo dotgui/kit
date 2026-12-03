@@ -69,3 +69,51 @@ describe('similar', () => {
     expect(lines.at(-1)).toMatch(/^covered 2 of 2 screens · \d+ groups?$/)
   })
 })
+
+describe('near copies', () => {
+  // Trip rows: 3 built the same, 2 with a "Delayed" badge; 1 with another leading component.
+  const row = (city: string, extra = '', lead = 'plane-icon') =>
+    `<row name="Trip row" h="64" gap="8"><instance component="${lead}" /><col><text value="${city}" /><text value="10:30" /></col>${extra}</row>`
+  const badge = '<row name="Badge" fill="$amber"><text value="Delayed" /></row>'
+  const TRIPS = `<gui version="0.4.4" name="Trips">
+  <components>
+    <component id="plane-icon" name="Plane"><row w="20" h="20"><text value="✈" /></row></component>
+    <component id="train-icon" name="Train"><row w="20" h="20"><text value="🚆" /></row></component>
+  </components>
+  <col name="Screen" w="390">
+    ${row('Paris')}
+    ${row('Rome')}
+    ${row('Oslo')}
+    ${row('Lima', badge)}
+    ${row('Kyiv', badge)}
+    ${row('Bern', '', 'train-icon')}
+  </col>
+</gui>
+`
+  const open = () => query(TRIPS, { dom })
+
+  test('copies with an optional layer or another component join the group, as options and a slot', () => {
+    const group = open().similar().groups.find((item) => item.name === 'Trip row')!
+    expect(group.count).toBe(6)
+    expect(group.exact).toBe(3)
+    expect(group.uses.map((use) => use.exact)).toEqual([true, true, true, false, false, false])
+    expect(group.booleans).toEqual([{ name: 'badge', on: 2 }])
+    expect(group.slots).toEqual([{ name: 'plane-icon', components: ['plane-icon', 'train-icon'] }])
+    expect(group.props.map((prop) => prop.name)).toEqual(['title'])
+    expect(group.match).toBeGreaterThanOrEqual(0.8)
+  })
+
+  test('the text says how many are built the same, marks near copies, and lists options and the slot', () => {
+    const lines = similarText(open().similar())
+    expect(lines.find((line) => line.includes('"Trip row"'))).toContain('×6  (5 layers each, 3 built the same, 3 near')
+    expect(lines).toContain('  options   badge (on in 2 of 6)')
+    expect(lines).toContain('  slot      plane-icon: plane-icon | train-icon')
+    expect(lines.some((line) => line.includes('make it   gui componentize repeat:') && line.includes('the 3 built the same'))).toBe(true)
+  })
+
+  test('a higher threshold keeps only copies built the same', () => {
+    // The badge rows and the plain ones (the train row differs only in its component) stay apart.
+    const counts = open().similar({ threshold: 1 }).groups.filter((item) => item.name === 'Trip row').map((item) => item.count)
+    expect(counts.sort()).toEqual([2, 4])
+  })
+})

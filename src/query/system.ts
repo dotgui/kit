@@ -159,7 +159,8 @@ export function swapOnto(ws: Workspace, el: Element, component: Element): { inst
     const target = prop.getAttribute('target')
     const index = theirs.findIndex((node) => node.getAttribute('id') === target)
     if (index < 0) continue
-    const attr = prop.getAttribute('bind') ?? (prop.getAttribute('type') === 'image' ? 'src' : 'value')
+    // The attribute a prop sets: its bind, else what its type means (as componentize writes them).
+    const attr = prop.getAttribute('bind') ?? ({ image: 'src', color: 'fill', boolean: 'visible' } as Record<string, string>)[prop.getAttribute('type') ?? ''] ?? 'value'
     propped.add(`${index}:${attr}`)
     const value = mine[index].getAttribute(attr)
     if (value !== null && value !== theirs[index].getAttribute(attr)) instance.setAttribute(prop.getAttribute('name') ?? '', value)

@@ -21,6 +21,7 @@ import {
 import { contextCommand } from './context'
 import { componentsAcross, refsAcross, tokensAcross } from './design'
 import { runOp } from './ops'
+import { componentize } from './componentize'
 import { SHARED_ATTRIBUTES, TAG_ATTRIBUTES, TAKES_SHARED } from '../schema/attributes'
 import { describeSnapshots } from './changes'
 import { autoTokenize, emptyLibrary, promote, swapOnto, visibleComponent, type EditContext } from './system'
@@ -943,7 +944,8 @@ export class Collection {
       const { el: model, ws } = this.items[0]
       const here = this.items.filter((item) => item.ws === ws)
       const elsewhere = this.items.filter((item) => item.ws !== ws)
-      const lines = [runOp(ws, { op: 'componentize', target: handleOf(model), name, also: here.slice(1).map(({ el }) => handleOf(el)) })]
+      // Copies on other screens shape the props too, so swapping them onto it keeps what they show.
+      const lines = [componentize(ws.doc, model, here.slice(1).map(({ el }) => el), name, elsewhere.map(({ el }) => el))]
       const id = model.closest('component')?.getAttribute('id') ?? fail('the new component went missing')
       const root = layoutRoot(ws.doc)
       if (root) for (const instance of [root, ...layersIn(root)]) if (instance.tagName === 'instance' && instance.getAttribute('component') === id) made.push({ el: instance, ws })

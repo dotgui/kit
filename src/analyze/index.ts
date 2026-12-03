@@ -22,7 +22,7 @@
  * (`@dotgui/kit/query`), so it covers every screen the host's storage has.
  */
 export { audit, auditCheck, auditText, AUDIT_CATEGORIES, type AuditCategory, type AuditOptions, type AuditResult, type AuditUse, type Finding } from './audit'
-export { similar, similarText, type SimilarAxis, type SimilarDrift, type SimilarGroup, type SimilarOptions, type SimilarProp, type SimilarResult, type SimilarUse } from './similar'
+export { similar, similarText, type SimilarAxis, type SimilarBoolean, type SimilarDrift, type SimilarSlot, type SimilarGroup, type SimilarOptions, type SimilarProp, type SimilarResult, type SimilarUse } from './similar'
 export { values, valuesText, type ColourRole, type ColourUse, type SpacingUse, type TypeUse, type ValuesPart, type ValuesResult } from './values'
 export { flows, flowsText, landmarks, landmarksText, screenLandmarks, type Evidence, type FlowScreen, type FlowsResult, type Landmark, type LandmarkKind, type ScreenLandmarks } from './flows'
 export { designMap } from './map'

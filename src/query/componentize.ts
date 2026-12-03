@@ -30,17 +30,22 @@ function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'layer'
 }
 
-export function componentize(doc: Document, model: Element, copies: Element[], name: string): string {
+/**
+ * `compareOnly`: more copies (on other screens) that shape the props but stay
+ * where they are; the caller swaps them onto the component afterwards.
+ */
+export function componentize(doc: Document, model: Element, copies: Element[], name: string, compareOnly: Element[] = []): string {
   if (model.tagName === 'instance') fail(`${handleOf(model)} is already an instance`)
   const modelNodes = nodes(model)
   const shapes = modelNodes.map((el) => el.tagName).join(' ')
-  for (const copy of copies) {
+  for (const copy of [...copies, ...compareOnly]) {
     if (copy === model || copy.contains(model) || model.contains(copy)) fail(`${handleOf(copy)} overlaps the model ${handleOf(model)}`)
     if (nodes(copy).map((el) => el.tagName).join(' ') !== shapes) {
       fail(`${handleOf(copy)} isn't built like ${handleOf(model)} (different layers inside); leave it out, or make it match first`)
     }
   }
-  const copyNodes = copies.map(nodes)
+  // Every copy shapes the props; only `copies` (on this screen) are replaced below, and they come first.
+  const copyNodes = [...copies, ...compareOnly].map(nodes)
 
   // What differs, position by position. Text copy is handled by createComponent's own props.
   const differences: Array<{ index: number; attr: string }> = []

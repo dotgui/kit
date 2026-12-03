@@ -8,9 +8,10 @@ import { handleOf, layoutRoot, type Workspace } from '../query/doc'
 import { allTokens, componentElements, styleElements } from '../query/read'
 import { screensOf } from '../query/design'
 import { flows } from './flows'
+import { similar } from './similar'
 
-export type AuditCategory = 'values' | 'drift' | 'a11y' | 'nav' | 'tokens' | 'components'
-export const AUDIT_CATEGORIES: readonly AuditCategory[] = ['values', 'drift', 'a11y', 'nav', 'tokens', 'components']
+export type AuditCategory = 'values' | 'drift' | 'a11y' | 'nav' | 'repeats' | 'tokens' | 'components'
+export const AUDIT_CATEGORIES: readonly AuditCategory[] = ['values', 'drift', 'a11y', 'nav', 'repeats', 'tokens', 'components']
 
 export interface AuditUse {
   screen: string
@@ -29,6 +30,8 @@ export interface Finding {
   screens: string[]
   /** The obvious fix, when there is one. */
   fix?: string
+  /** How much fixing it is worth, when that isn't uses × screens (a repeat's size matters too). */
+  rank?: number
 }
 
 export interface AuditResult {
@@ -359,6 +362,32 @@ function undeclaredComponents(screens: Workspace[]): Finding[] {
 }
 
 /** Navigation that doesn't fit: a deeper step with a tab bar, a wrong active tab, no way back. */
+/**
+ * Layouts repeated by hand that could be one component (from `similar`). The
+ * id is the group's (repeat:1f3a → repeats:1f3a), so `audit --check
+ * repeats:1f3a` passes once its copies are instances.
+ */
+function repeats(ws: Workspace): Finding[] {
+  return similar(ws).groups.map((group) => {
+    const hash = group.id.slice('repeat:'.length)
+    const near = group.count - group.exact
+    const where = `${group.count === 1 ? '' : `×${group.count}`} on ${group.screens.length} screen${group.screens.length === 1 ? '' : 's'}`
+    return {
+      id: `repeats:${hash}`,
+      category: 'repeats' as const,
+      level: group.count >= 3 || group.screens.length >= 2 ? 'warn' as const : 'info' as const,
+      title: group.sameAs
+        ? `"${group.name}" ${where} is a hand-built copy of component ${group.sameAs}`
+        : `"${group.name}" ${where} could be one component${near ? ` (${group.exact} built the same, ${near} near)` : ''}`,
+      uses: group.uses.map(({ screen, handle }) => ({ screen, handle })),
+      screens: group.screens,
+      // A bigger copy is a bigger saving, and a declared role (a tab bar, a button) more again.
+      rank: group.count * group.screens.length * Math.max(1, (group.size - 1) / 2) * (group.role ? 3 : 1),
+      fix: group.sameAs ? `gui swap ${group.id} --component ${group.sameAs}` : `gui componentize ${group.id} --name "${group.name}" (gui similar ${group.uses[0].handle} for its props and variants)`,
+    }
+  })
+}
+
 function navigation(ws: Workspace): Finding[] {
   return flows(ws).issues.map((issue) => finding('nav', `${issue.screen}:${issue.what}`, {
     level: 'warn',
@@ -371,6 +400,10 @@ function navigation(ws: Workspace): Finding[] {
 
 const RANK = { error: 0, warn: 1, info: 2 }
 
+function reach(item: Finding): number {
+  return item.rank ?? item.uses.length * item.screens.length
+}
+
 /** Every screen of the design `ws` belongs to, every category (or `only`), findings ranked by level, then reach. */
 export function audit(ws: Workspace, options: AuditOptions = {}): AuditResult {
   const screens = screensOf(ws)
@@ -379,10 +412,11 @@ export function audit(ws: Workspace, options: AuditOptions = {}): AuditResult {
     ...(want('components') ? undeclaredComponents(screens) : []),
     ...(want('a11y') ? accessibility(screens) : []),
     ...(want('nav') ? navigation(ws) : []),
+    ...(want('repeats') ? repeats(ws) : []),
     ...(want('drift') ? drift(screens) : []),
     ...(want('values') ? rawColours(screens, options.minUses ?? 1) : []),
     ...(want('tokens') ? deadTokens(screens) : []),
-  ].sort((a, b) => RANK[a.level] - RANK[b.level] || b.uses.length * b.screens.length - a.uses.length * a.screens.length)
+  ].sort((a, b) => RANK[a.level] - RANK[b.level] || reach(b) - reach(a))
   const counts: AuditResult['counts'] = {}
   for (const item of findings) counts[item.category] = (counts[item.category] ?? 0) + 1
   return { covered: screens.length, total: screens.length, findings, counts }

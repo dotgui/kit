@@ -70,3 +70,23 @@ describe('audit', () => {
     expect(lines.at(-1)).toMatch(/^covered 3 of 3 screens · \d+ findings \(/)
   })
 })
+
+describe('audit repeats', () => {
+  const card = (title: string, price: string) => `<col name="Card" radius="8" p="12"><text value="${title}" /><text value="${price}" /></col>`
+  const SHOP = `<gui version="0.4.4" name="Shop">\n  <col name="Screen" w="390">\n    ${card('Sneakers', '$120')}\n    ${card('Socks', '$12')}\n    ${card('Hat', '$30')}\n  </col>\n</gui>\n`
+
+  test('a repeated layout is a finding with the similar group id, and componentizing it resolves it', () => {
+    const $ = query(SHOP, { dom })
+    const group = $.similar().groups[0]
+    const found = $.audit({ only: ['repeats'] }).findings
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({
+      id: group.id.replace('repeat:', 'repeats:'),
+      level: 'warn',
+      title: '"Card" ×3 on 1 screen could be one component',
+      fix: `gui componentize ${group.id} --name "Card" (gui similar 0.0 for its props and variants)`,
+    })
+    $('col', { name: 'Card' }).componentize('Card')
+    expect(auditCheck($.audit({ only: ['repeats'] }), [found[0].id])).toEqual({ remaining: [], resolved: [found[0].id] })
+  })
+})
